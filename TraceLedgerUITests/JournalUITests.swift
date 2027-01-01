@@ -339,6 +339,25 @@ final class JournalUITests: XCTestCase {
         XCTAssertTrue(high.waitForExistence(timeout: 5))
     }
 
+    func testDayReviewLongNameKeepsRowHeightAndFullLabel() {
+        app.launchArguments.append("-recap")
+        app.launch()
+        let expense = app.buttons.matching(NSPredicate(format: "label CONTAINS '早点铺'")).firstMatch
+        XCTAssertTrue(expense.waitForExistence(timeout: 5))
+        let height = expense.frame.height
+        tap(expense)
+        let product = app.textFields["product"]
+        tap(product)
+        let suffix = String(repeating: "1234567890", count: 6)
+        product.typeText(suffix)
+        tap(button("save"))
+        let updated = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", suffix)).firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 5))
+        XCTAssertEqual(updated.frame.height, height, accuracy: 1)
+        XCTAssertTrue(updated.label.contains("08:09"))
+        XCTAssertTrue(updated.label.contains("9.80"))
+    }
+
     func testDayReviewNavigationAndPrivacy() {
         app.launch()
         tap(button("足迹"))

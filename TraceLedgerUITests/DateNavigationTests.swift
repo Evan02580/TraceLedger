@@ -30,8 +30,12 @@ final class DateNavigationTests: XCTestCase {
         let earlier = try XCTUnwrap(cal.date(byAdding: .month, value: -1, to: .now))
         let earlierLabel = "\(cal.component(.year, from: earlier))年\(cal.component(.month, from: earlier))月"
         XCTAssertTrue(focus.label.contains("支出最高"))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: chartY / app.frame.height)).tap()
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: chartY / app.frame.height))
+        center.tap()
         XCTAssertFalse(focus.label.contains("最高"))
+        let picked = focus.label
+        center.press(forDuration: 0.055, thenDragTo: center.withOffset(CGVector(dx: 32, dy: 0)))
+        XCTAssertEqual(focus.label, picked)
         XCTAssertEqual(selector.label, current)
         drag(at: chartY, right: true)
         let jump = app.buttons["回到当月"].firstMatch
@@ -47,6 +51,38 @@ final class DateNavigationTests: XCTestCase {
         // No newer records. A left swipe should have no effect.
         drag(at: chartY, right: false)
         XCTAssertEqual(selector.label, current)
+    }
+
+    func testReportMonthAndJournalDateAreIndependent() {
+        app.launchArguments.append("-report")
+        app.launch()
+        let selector = app.buttons["reportMonth"].firstMatch
+        let jump = app.buttons["回到当月"].firstMatch
+        XCTAssertTrue(selector.waitForExistence(timeout: 5))
+        app.buttons["上个月"].firstMatch.tap()
+        XCTAssertTrue(jump.waitForExistence(timeout: 4))
+        let previousMonth = selector.label
+
+        app.buttons["账本"].firstMatch.tap()
+        let today = app.buttons.matching(NSPredicate(format: "label ENDSWITH '，今天'")).firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 4))
+        XCTAssertTrue(today.isSelected)
+        app.buttons["日历"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["选择日期"].waitForExistence(timeout: 4))
+        app.buttons["下个月"].firstMatch.tap()
+        app.buttons["完成"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["今天"].firstMatch.waitForExistence(timeout: 4))
+        let header = app.buttons.matching(NSPredicate(format: "label ENDSWITH '，选择日期'")).firstMatch
+        let selectedDay = header.label
+
+        app.buttons["统计"].firstMatch.tap()
+        XCTAssertTrue(selector.waitForExistence(timeout: 4))
+        XCTAssertEqual(selector.label, previousMonth)
+        jump.tap()
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 4))
+        app.buttons["账本"].firstMatch.tap()
+        XCTAssertTrue(header.waitForExistence(timeout: 4))
+        XCTAssertEqual(header.label, selectedDay)
     }
 
     func testSwipeAtOldestMonthAndAcrossGap() {
@@ -72,7 +108,7 @@ final class DateNavigationTests: XCTestCase {
     }
 
     func testSelectRecordedMonthThenReturn() {
-        app.launchArguments.append("-report")
+        app.launchArguments += ["-report", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
         app.launch()
         let selector = app.buttons["reportMonth"].firstMatch
         XCTAssertTrue(selector.waitForExistence(timeout: 5))
@@ -94,6 +130,13 @@ final class DateNavigationTests: XCTestCase {
         target.tap()
         XCTAssertTrue(jump.waitForExistence(timeout: 5))
         XCTAssertTrue(selector.label.contains(historical))
+        let food = app.buttons.matching(NSPredicate(format: "label CONTAINS '餐饮'")).firstMatch
+        XCTAssertTrue(food.waitForExistence(timeout: 4))
+        XCTAssertLessThan(food.frame.height, 50)
+        app.buttons["每日明细"].firstMatch.tap()
+        let day = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '6月15日'")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 4))
+        XCTAssertLessThan(day.frame.height, 44)
         jump.tap()
         XCTAssertTrue(jump.waitForNonExistence(timeout: 4))
         XCTAssertEqual(selector.label, current)

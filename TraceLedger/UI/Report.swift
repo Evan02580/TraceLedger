@@ -3,30 +3,117 @@ import SwiftData
 import SwiftUI
 
 struct Report: View {
-    @Environment(AppState.self) private var state
     @State private var selectedMonth = Date()
+
     var body: some View {
-        MonthReport(month: $selectedMonth)
-            .onAppear { selectedMonth = state.day }
+        MonthPager(month: $selectedMonth)
+    }
+}
+
+private struct MonthPager: View {
+    @Query private var earlier: [Bill]
+    @Query private var later: [Bill]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding private var selectedMonth: Date
+    @State private var preview: Date?
+    @State private var translation: CGFloat = 0
+    @State private var settling = false
+
+    init(month: Binding<Date>) {
+        _selectedMonth = month
+        _earlier = Query(SpendingCalendar.nearestBill(to: month.wrappedValue, earlier: true))
+        _later = Query(SpendingCalendar.nearestBill(to: month.wrappedValue, earlier: false))
+    }
+
+    var body: some View {
+        let previous = earlier.first?.occurredAt
+        let next = later.first?.occurredAt
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            VStack(spacing: 0) {
+                ReportHeader(
+                    month: $selectedMonth.animation(reduceMotion ? nil : .easeOut(duration: 0.18)),
+                    previous: previous, next: next
+                ).padding(.horizontal, 18).padding(.top, 8)
+                ZStack(alignment: .topLeading) {
+                    // Keep the incoming page alive at the end of a swipe, including its chart and scroll view.
+                    ForEach([selectedMonth, preview].compactMap { $0 }.sorted(), id: \.self) { month in
+                        let current = month == selectedMonth
+                        let origin: CGFloat = current ? 0 : month < selectedMonth ? -width : width
+                        MonthPage(month: month)
+                            .offset(x: origin + translation)
+                            .allowsHitTesting(current)
+                            .accessibilityHidden(!current)
+                    }
+                }.clipped()
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                HorizontalPan { phase, _, dx in
+                    pan(phase, dx: dx, width: width, target: dx > 0 ? previous : next)
+                }
+            )
+            .allowsHitTesting(!settling)
+            .onChange(of: width) { reset() }
+            .onDisappear { reset() }
+        }.frame(maxWidth: 680)
+    }
+
+    private func pan(_ phase: UIGestureRecognizer.State, dx: CGFloat, width: CGFloat, target: Date?) {
+        guard !settling else { return }
+        if phase == .began || phase == .changed {
+            guard !reduceMotion else { return }
+            if preview != target { preview = target }
+            translation = target == nil ? 0 : min(width, max(-width, dx))
+            return
+        }
+        let advance = phase == .ended && abs(dx) >= 46
+        guard let preview else {
+            if advance, let target { selectedMonth = target }
+            return
+        }
+        let commit = advance && target == preview
+        settling = true
+        withAnimation(.easeOut(duration: commit ? 0.23 : 0.18)) {
+            if commit {
+                self.preview = selectedMonth
+                selectedMonth = preview
+            }
+            translation = 0
+        } completion: {
+            reset()
+        }
+    }
+
+    private func reset() {
+        settling = false
+        preview = nil
+        translation = 0
+    }
+}
+
+// The page only depends on its month. Dragging moves it without rebuilding the SwiftData query and chart.
+private struct MonthPage: View {
+    let month: Date
+
+    var body: some View {
+        ScrollView {
+            MonthReport(month: month)
+                .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 24)
+        }
     }
 }
 
 private struct MonthReport: View {
     @Environment(AppState.self) private var state
+    @Environment(\.dynamicTypeSize) private var type
     @Query private var rows: [Bill]
-    @Query private var earlier: [Bill]
-    @Query private var later: [Bill]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var entryOffset: CGFloat = 0
-    @Binding private var selectedMonth: Date
     @State private var picked: Date?
-    @Environment(\.dynamicTypeSize) var type
+    let selectedMonth: Date
 
-    init(month: Binding<Date>) {
-        _selectedMonth = month
-        _rows = Query(History.bills(inMonthOf: month.wrappedValue))
-        _earlier = Query(SpendingCalendar.nearestBill(to: month.wrappedValue, earlier: true))
-        _later = Query(SpendingCalendar.nearestBill(to: month.wrappedValue, earlier: false))
+    init(month: Date) {
+        selectedMonth = month
+        _rows = Query(History.bills(inMonthOf: month))
     }
 
     private struct DayValue: Identifiable {
@@ -52,45 +139,7 @@ private struct MonthReport: View {
         }
     }
 
-    private func selectMonth(_ date: Date) {
-        guard !date.sameMonth(selectedMonth) else { return }
-        picked = nil
-        entryOffset = date < selectedMonth ? -44 : 44
-        selectedMonth = date
-    }
-
     var body: some View {
-        let previous = earlier.first?.occurredAt
-        let next = later.first?.occurredAt
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ReportHeader(
-                    month: Binding(get: { selectedMonth }, set: selectMonth),
-                    previous: previous, next: next)
-                ZStack(alignment: .topLeading) {
-                    monthDetails
-                        .id(selectedMonth)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .asymmetric(
-                                    insertion: .offset(x: entryOffset).combined(with: .opacity),
-                                    removal: .opacity))
-                }
-                .animation(.easeOut(duration: reduceMotion ? 0.12 : 0.24), value: selectedMonth)
-            }.screenMargins()
-        }
-        .contentShape(Rectangle())
-        .gesture(
-            HorizontalPan { phase, _, dx in
-                guard phase == .ended, abs(dx) >= 46, let date = dx > 0 ? previous : next else { return }
-                selectMonth(date)
-            }
-        )
-        .onAppear { picked = nil }
-    }
-
-    private var monthDetails: some View {
         let sum = rows.reduce(0) { $0 + $1.cents }
         let parts = breakdown(rows)
         return VStack(alignment: .leading, spacing: 14) {
@@ -167,17 +216,19 @@ private struct MonthReport: View {
             }
         }.frame(height: 144)
         DisclosureGroup("每日明细") {
-            ForEach(daily.filter { $0.cents > 0 }) { item in
-                Button {
-                    state.day = item.id
-                    state.tab = .ledger
-                } label: {
-                    HStack {
-                        Text(item.id.label("M月d日 EEE"))
-                        Spacer()
-                        Text("¥" + Money.string(item.cents)).monospacedDigit()
-                        Image(systemName: "chevron.right").font(.caption)
-                    }.frame(minHeight: 44)
+            VStack(spacing: 0) {
+                ForEach(daily.filter { $0.cents > 0 }) { item in
+                    Button {
+                        state.day = item.id
+                        state.tab = .ledger
+                    } label: {
+                        HStack {
+                            Text(item.id.label("M月d日 EEE"))
+                            Spacer()
+                            Text("¥" + Money.string(item.cents)).monospacedDigit()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.frame(minHeight: 38).contentShape(Rectangle())
+                    }
                 }
             }
         }.font(.subheadline).frame(minHeight: 44)
@@ -189,7 +240,7 @@ private struct MonthReport: View {
             type >= .xxLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(HStackLayout(spacing: 7))
         return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 5) {
                 layout {
                     HStack(spacing: 8) {
                         Text(part.category.rawValue).font(.body.weight(.medium))
@@ -211,7 +262,7 @@ private struct MonthReport: View {
                 }
             }
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Ink.sub)
-        }.padding(.vertical, 10).frame(minHeight: 46).contentShape(Rectangle()).accessibilityElement(
+        }.padding(.vertical, 6).frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(
             children: .combine)
     }
 }
@@ -350,7 +401,7 @@ private struct ReportMonthPicker: View {
                     ForEach(months, id: \.self) { month in
                         let selected = month.sameMonth(selection)
                         Button {
-                            selection = month
+                            if !selected { selection = month }
                             dismiss()
                         } label: {
                             HStack(spacing: 8) {

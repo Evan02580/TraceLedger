@@ -4,7 +4,6 @@ import SwiftUI
 struct JournalHeader<Actions: View>: View {
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.accessibilityReduceMotion) private var reduce
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 30
     let day: Date
     let slide: JournalSlide
@@ -21,12 +20,10 @@ struct JournalHeader<Actions: View>: View {
                     state.open(.calendar)
                 } label: {
                     HStack(alignment: .center, spacing: 8) {
-                        Text(day.label("M月d日")).font(.system(size: titleSize, weight: .bold)).lineLimit(1)
-                            .minimumScaleFactor(0.72)
-                            .opacity(slide.amountOpacity)
-                            .animation(
-                                reduce ? nil : .easeInOut(duration: 0.13).delay(slide.amountOpacity == 0 ? 0.1 : 0),
-                                value: slide.amountOpacity)
+                        ViewThatFits(in: .horizontal) {
+                            RollingDate(day: day, slide: slide).font(.system(size: titleSize, weight: .bold))
+                            RollingDate(day: day, slide: slide).font(.system(size: titleSize * 0.72, weight: .bold))
+                        }
                         Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold))
                     }.frame(minHeight: 44)
                 }
@@ -54,6 +51,62 @@ struct JournalHeader<Actions: View>: View {
     }
 }
 
+private struct RollingDate: View {
+    let day: Date
+    let slide: JournalSlide
+
+    var body: some View {
+        let calendar = Calendar(identifier: .gregorian)
+        let destination = day.addingDays(slide.dayStep)
+        HStack(spacing: 0) {
+            number(calendar.component(.month, from: day), calendar.component(.month, from: destination))
+            Text("月")
+            number(calendar.component(.day, from: day), calendar.component(.day, from: destination))
+            Text("日")
+        }.monospacedDigit().fixedSize()
+    }
+
+    @ViewBuilder private func number(_ from: Int, _ to: Int) -> some View {
+        digit(from < 10 ? "" : String(from / 10), to < 10 ? "" : String(to / 10))
+        digit(String(from % 10), String(to % 10))
+    }
+
+    @ViewBuilder private func digit(_ from: String, _ to: String) -> some View {
+        if from == to {
+            Text(from)
+        } else {
+            // Use the direction of travel even for a carry, a borrow, or a rollover into January.
+            DigitRoll(direction: CGFloat(slide.dayStep), animatableData: slide.dayProgress) {
+                Text(from)
+                Text(to)
+            }.clipped()
+        }
+    }
+}
+
+/// A missing tens digit has zero width. Interpolating it moves the units and suffix along with the roll.
+private struct DigitRoll: Layout {
+    let direction: CGFloat
+    var animatableData: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let from = subviews[0].sizeThatFits(.unspecified)
+        let to = subviews[1].sizeThatFits(.unspecified)
+        return CGSize(
+            width: from.width + (to.width - from.width) * animatableData,
+            height: max(from.height, to.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for index in subviews.indices {
+            let offset = (CGFloat(index) - animatableData) * direction * bounds.height
+            subviews[index].place(
+                at: CGPoint(x: bounds.midX, y: bounds.midY + offset), anchor: .center,
+                proposal: .unspecified)
+        }
+    }
+}
+
 private struct JournalWeeks: View {
     @Environment(AppState.self) private var state
     let day: Date
@@ -61,19 +114,22 @@ private struct JournalWeeks: View {
 
     var body: some View {
         let monday = state.journalWeekStart
-        let destination = slide.browsingWeek ? day : day.addingDays(slide.step)
+        let destination = day.addingDays(slide.dayStep)
         let next =
             slide.browsingWeek
             ? monday.addingDays(slide.step) : Calendar.current.startOfDay(for: destination.week[0])
         let moving = slide.step != 0 && next != monday
+        // Join Sunday and Monday without the gap between the two lists so the mask stays continuous.
+        let width = slide.browsingWeek ? slide.width : slide.width - JournalSlide.pageSpacing
+        let offset = moving && slide.width > 0 ? slide.translation * width / slide.width : 0
         ZStack {
-            WeekStrip(monday: monday, selection: day)
+            WeekStrip(monday: monday, selection: day, slide: slide)
                 .id(monday)
-                .offset(x: moving ? slide.translation : 0)
+                .offset(x: offset)
             if moving {
-                WeekStrip(monday: next, selection: destination)
+                WeekStrip(monday: next, selection: destination, slide: slide, incoming: true)
                     .id(next)
-                    .offset(x: slide.translation + (slide.step > 0 ? slide.width : -slide.width))
+                    .offset(x: offset + (slide.step > 0 ? width : -width))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -87,17 +143,29 @@ private struct WeekStrip: View {
     @Environment(AppState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Query private var bills: [Bill]
-    @State private var drop: WeekDrop?
+    @State private var tappedFrom: Int?
     let dates: [Date]
     let selected: Int?
+    let slide: JournalSlide
+    let incoming: Bool
 
-    init(monday: Date, selection: Date) {
+    init(monday: Date, selection: Date, slide: JournalSlide, incoming: Bool = false) {
         let week = monday.week
         dates = week
-        let column = week.firstIndex { $0.sameDay(selection) }
-        selected = column
-        _drop = State(initialValue: column.map { WeekDrop(from: $0, to: $0) })
+        selected = week.firstIndex { $0.sameDay(selection) }
+        self.slide = slide
+        self.incoming = incoming
         _bills = Query(History.bills(from: monday, until: monday.addingDays(7)))
+    }
+
+    private func drop(in column: Int) -> WeekDrop? {
+        guard let selected else { return nil }
+        let step = slide.dayStep
+        guard step != 0, state.journalWeekOffset == 0 else {
+            return WeekDrop(from: tappedFrom ?? selected, to: selected, column: column)
+        }
+        let start = incoming ? selected - step : selected
+        return WeekDrop(from: start, to: start + step, column: column, slide: slide)
     }
 
     var body: some View {
@@ -107,8 +175,9 @@ private struct WeekStrip: View {
                 let date = dates[index]
                 ExpenseDate(
                     date: date, selected: index == selected, showWeekday: true,
-                    cents: amounts[date], drop: drop?.inColumn(index)
+                    cents: amounts[date], drop: drop(in: index)
                 ) {
+                    tappedFrom = selected
                     state.day = date
                 }
                 .accessibilityIdentifier("journalWeek-" + date.label("yyyy-MM-dd"))
@@ -116,33 +185,31 @@ private struct WeekStrip: View {
                 .accessibilityAction(named: "下一周") { state.journalWeekOffset += 1 }
             }
         }
-        .onChange(of: selected) { old, new in
-            withAnimation(reduce ? nil : .smooth(duration: 0.34)) {
-                drop = new.map { WeekDrop(from: old ?? $0, to: $0) }
-            }
-        }
+        .animation(reduce ? nil : .smooth(duration: 0.34), value: selected)
     }
 }
 
 /// Every date paints the same moving mask in local coordinates. The number stays legible
 /// where the droplet crosses it, even when a tap jumps over intermediate days.
-private struct WeekDrop: Shape {
+private struct WeekDrop: View {
     let from: Int
     let to: Int
-    private var column = 0
+    let column: Int
+    var slide: JournalSlide?
+
+    var body: some View {
+        // Only invalidate the masks during a drag, not the seven labels and the spending totals.
+        let progress = slide?.dayProgress ?? 1
+        WeekDropShape(
+            from: from, to: to, column: column, animatableData: CGFloat(from) + CGFloat(to - from) * progress)
+    }
+}
+
+private struct WeekDropShape: Shape {
+    let from: Int
+    let to: Int
+    let column: Int
     var animatableData: CGFloat
-
-    init(from: Int, to: Int) {
-        self.from = from
-        self.to = to
-        animatableData = CGFloat(to)
-    }
-
-    func inColumn(_ index: Int) -> Self {
-        var copy = self
-        copy.column = index
-        return copy
-    }
 
     func path(in rect: CGRect) -> Path {
         let progress = (animatableData - CGFloat(from)) / CGFloat(to == from ? 1 : to - from)

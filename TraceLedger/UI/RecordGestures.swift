@@ -42,7 +42,8 @@ enum JournalPageDrag {
 /// A week swipe moves only the date strip. Day swipes move the rows and fade the two totals.
 @MainActor @Observable
 final class JournalSlide {
-    var width: CGFloat = 0
+    static let pageSpacing: CGFloat = 18
+    private(set) var width: CGFloat = 0
     private(set) var step = 0
     private(set) var translation: CGFloat = 0
     private(set) var settling = false
@@ -50,6 +51,18 @@ final class JournalSlide {
     private var revision = 0
 
     var browsingWeek: Bool { abs(step) == 7 }
+    var dayStep: Int { browsingWeek ? 0 : step }
+    var dayProgress: CGFloat {
+        guard dayStep != 0, width > 0 else { return 0 }
+        return min(1, abs(translation) / width)
+    }
+
+    func resize(to pageWidth: CGFloat) {
+        // Adding the adjacent list can change the measured width by a fraction of a pixel.
+        guard abs(pageWidth - width) >= 0.5 else { return }
+        reset()
+        width = pageWidth
+    }
 
     private func commit(_ offset: Int, from day: Date, state: AppState) {
         if abs(offset) == 7 {
@@ -121,8 +134,7 @@ struct SlidingJournalRows<Rows: View>: View {
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: { width in
-            slide.reset()
-            slide.width = width + 18
+            slide.resize(to: width + JournalSlide.pageSpacing)
         }
     }
 }

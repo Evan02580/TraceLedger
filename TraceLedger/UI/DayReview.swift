@@ -150,7 +150,7 @@ private struct DayEventRow: View {
             }
             layout {
                 Text(event.time.label("HH:mm")).font(.subheadline.weight(.semibold))
-                    .monospacedDigit().foregroundStyle(Ink.sub)
+                    .monospacedDigit().foregroundStyle(Ink.sub).layoutPriority(1)
                 VStack(alignment: .leading, spacing: 4) {
                     switch event {
                     case .purchase(let bill): Text(bill.product).font(.body.weight(.semibold))
@@ -162,9 +162,9 @@ private struct DayEventRow: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if case .purchase(let bill) = event {
                     Text(state.masked ? "¥••••" : "¥" + Money.string(bill.cents))
-                        .font(.subheadline.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+                        .font(.subheadline.bold().monospacedDigit()).minimumScaleFactor(0.65).layoutPriority(1)
                 }
-            }.padding(.vertical, 14)
+            }.lineLimit(1).truncationMode(.tail).padding(.vertical, 14)
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Ink.sub)
         }.multilineTextAlignment(.leading).contentShape(Rectangle()).accessibilityElement(children: .combine)
     }

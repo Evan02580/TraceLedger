@@ -4,12 +4,37 @@ import XCTest
 @testable import TraceLedger
 
 final class JournalWeekTests: XCTestCase {
+    @MainActor func testDayProgressFollowsTheDragWithoutCommittingASelection() throws {
+        let app = AppState()
+        let sunday = try XCTUnwrap(ImportDate().parse("2027/01/03 12:34"))
+        app.day = sunday
+        let slide = JournalSlide()
+        slide.resize(to: 360)
+        func drag(_ dx: CGFloat) {
+            let step = JournalTarget.day.dayOffset(for: dx)
+            slide.move(.moving(step: step, translation: dx), from: sunday, state: app, reduceMotion: false)
+        }
+        drag(-180)
+        slide.resize(to: CGFloat(360).nextUp)
+        XCTAssertEqual(slide.dayStep, 1)
+        XCTAssertEqual(slide.dayProgress, 0.5)
+        drag(-90)
+        XCTAssertEqual(slide.dayProgress, 0.25)
+        drag(450)
+        XCTAssertEqual(slide.dayStep, -1)
+        XCTAssertEqual(slide.dayProgress, 1)
+        drag(0)
+        XCTAssertEqual(slide.dayStep, 0)
+        XCTAssertEqual(slide.dayProgress, 0)
+        XCTAssertEqual(app.day, sunday)
+    }
+
     @MainActor func testBrowseAcrossYearWithoutChangingSelectionAndReturnOnDaySwipe() throws {
         let app = AppState()
         let selected = try XCTUnwrap(ImportDate().parse("2027/01/03 12:34"))
         app.day = selected
         let slide = JournalSlide()
-        slide.width = 344
+        slide.resize(to: 344)
         func finish(_ step: Int) {
             slide.move(.finish(step: step), from: app.day, state: app, reduceMotion: true)
         }
@@ -34,12 +59,14 @@ final class JournalWeekTests: XCTestCase {
         let app = AppState()
         let selection = app.day
         let slide = JournalSlide()
-        slide.width = 344
+        slide.resize(to: 344)
         slide.move(.moving(step: 7, translation: -120), from: selection, state: app, reduceMotion: false)
         XCTAssertTrue(slide.browsingWeek)
+        XCTAssertEqual(slide.dayStep, 0)
+        XCTAssertEqual(slide.dayProgress, 0)
         XCTAssertEqual(slide.translation, -120)
         XCTAssertEqual(slide.amountOpacity, 1)
-        slide.reset()
+        slide.resize(to: 640)
         XCTAssertEqual(app.day, selection)
         XCTAssertEqual(app.journalWeekOffset, 0)
         XCTAssertEqual(slide.translation, 0)

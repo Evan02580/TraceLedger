@@ -190,6 +190,30 @@ final class JournalSwipeTests: XCTestCase {
         assertDay(-7)
     }
 
+    func testMonthBoundaryKeepsTitleAndWeekInSync() {
+        app.launch()
+        let calendar = Calendar(identifier: .gregorian)
+        let first = 1 - calendar.component(.day, from: Date())
+        let label = DateFormatter()
+        label.locale = Locale(identifier: "zh_CN")
+        label.dateFormat = "yyyy年M月1日"
+        app.buttons["日历"].firstMatch.tap()
+        let start = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label.string(from: .now)))
+            .firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 4))
+        start.tap()
+        app.buttons["完成"].firstMatch.tap()
+        assertDay(first)
+        drag(app, from: 0.15, to: 0.72, y: 0.34)
+        assertDay(first - 1)
+        XCTAssertTrue(weekday(first - 1).isSelected)
+        app.buttons["足迹"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["一天回顾"].firstMatch.waitForExistence(timeout: 5))
+        drag(app, from: 0.83, to: 0.22, y: 0.34)
+        assertDay(first)
+        XCTAssertTrue(weekday(first).isSelected)
+    }
+
     func testBrowseSeveralWeeksThenChangeDay() {
         app.launch()
         let row = match("盒马鲜生")

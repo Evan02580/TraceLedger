@@ -1,6 +1,32 @@
 import SwiftUI
 
-enum LedgerTheme: String, CaseIterable {
+enum LedgerAppearance: String, Codable {
+    case system, light, dark
+
+    private static let key = "ledgerAppearance"
+
+    init(preferences: UserDefaults?) {
+        self = preferences?.string(forKey: Self.key).flatMap(Self.init(rawValue:)) ?? .system
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    func store(in preferences: UserDefaults?) {
+        if self == .system {
+            preferences?.removeObject(forKey: Self.key)
+        } else {
+            preferences?.set(rawValue, forKey: Self.key)
+        }
+    }
+}
+
+enum LedgerTheme: String, CaseIterable, Codable {
     case blue, green, yellow, pink, gray
 
     private static let key = "ledgerTheme"

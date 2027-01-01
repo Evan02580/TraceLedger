@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct TraceLedgerApp: App {
+    @UIApplicationDelegateAdaptor(QuickActionDelegate.self) private var delegate
     @State private var state = AppState.shared
     init() {
         ReceiptNotifications.install { route in AppState.shared.receive(route) }
@@ -116,7 +117,13 @@ struct JournalHome: View {
                 }
             }
         }
+        .onOpenURL { url in
+            if url == WidgetLedger.home { state.receiveHomeAction(.home) }
+        }
         .onChange(of: state.busy) { _, busy in if !busy { state.resumeNotifications() } }
+        .onChange(of: state.covers.choice, initial: true) { _, cover in
+            if !state.isolated { WidgetPublisher.refreshCover(cover) }
+        }
         .onChange(of: phase, initial: true) { _, new in
             if new == .active {
                 state.dayChanged()

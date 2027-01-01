@@ -93,7 +93,7 @@ struct Draft: Equatable, Codable {
     var valid: Bool { !product.trimmed.isEmpty && cents != nil && product.count <= 120 && note.count <= 1000 }
 }
 
-enum Money {
+extension Money {
     static func cents(_ text: String) -> Int? {
         guard let value = parseCents(text, rounding: false), value > 0 else { return nil }
         return value
@@ -120,12 +120,6 @@ enum Money {
         guard let thousandths = Int((fraction.prefix(3) + "000").prefix(3)) else { return nil }
         let result = whole * 100 + (thousandths + 5) / 10
         return result < 100_000_000_000 ? result : nil
-    }
-
-    static func string(_ cents: Int, grouped: Bool = true) -> String {
-        let whole = cents / 100
-        let integer = grouped ? whole.formatted(.number.locale(Locale(identifier: "zh_CN"))) : String(whole)
-        return integer + String(format: ".%02d", cents % 100)
     }
 }
 
@@ -262,10 +256,15 @@ enum Ledger {
 
     // Called synchronously on the owning executor of the supplied context.
     nonisolated static func commit(_ context: ModelContext) throws {
+        let billsChanged =
+            context.insertedModelsArray.contains { $0 is Bill }
+            || context.changedModelsArray.contains { $0 is Bill }
+            || context.deletedModelsArray.contains { $0 is Bill }
         do { try context.save() } catch {
             context.rollback()
             throw LedgerError.storage
         }
+        if billsChanged { WidgetPublisher.refresh(in: context) }
     }
 
     @discardableResult

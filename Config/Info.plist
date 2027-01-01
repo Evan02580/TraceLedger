@@ -12,6 +12,22 @@
     <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>WidgetAccessGroup</key><string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER).widget</string>
+    <key>UIApplicationShortcutItems</key>
+    <array>
+        <dict>
+            <key>UIApplicationShortcutItemType</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).addExpense</string>
+            <key>UIApplicationShortcutItemTitle</key><string>记一笔</string>
+            <key>UIApplicationShortcutItemIconType</key><string>UIApplicationShortcutIconTypeAdd</string>
+        </dict>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).home</string>
+            <key>CFBundleURLSchemes</key><array><string>traceledger</string></array>
+        </dict>
+    </array>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>NSCameraUsageDescription</key>
     <string>用于拍摄账单或小票。迹账在本机提取文字，不上传原图。</string>

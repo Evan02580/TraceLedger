@@ -3,32 +3,6 @@ import Observation
 import SwiftData
 import SwiftUI
 
-enum LedgerAppearance: String {
-    case system, light, dark
-
-    private static let key = "ledgerAppearance"
-
-    init(preferences: UserDefaults?) {
-        self = preferences?.string(forKey: Self.key).flatMap(Self.init(rawValue:)) ?? .system
-    }
-
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: nil
-        case .light: .light
-        case .dark: .dark
-        }
-    }
-
-    func store(in preferences: UserDefaults?) {
-        if self == .system {
-            preferences?.removeObject(forKey: Self.key)
-        } else {
-            preferences?.set(rawValue, forKey: Self.key)
-        }
-    }
-}
-
 enum SectionTab: String, CaseIterable {
     case ledger = "账本"
     case places = "足迹"
@@ -115,14 +89,24 @@ final class AppState {
     }
     var notificationUnavailable = false
     private var queuedRoutes: [ReceiptRoute] = []
+    private var pendingHomeAction: HomeAction?
     var masked = false {
-        didSet { preferences?.set(masked, forKey: "hideAmounts") }
+        didSet {
+            preferences?.set(masked, forKey: "hideAmounts")
+            refreshWidget()
+        }
     }
     var appearance: LedgerAppearance = .system {
-        didSet { appearance.store(in: preferences) }
+        didSet {
+            appearance.store(in: preferences)
+            refreshWidget()
+        }
     }
     var theme: LedgerTheme = .blue {
-        didSet { theme.store(in: preferences) }
+        didSet {
+            theme.store(in: preferences)
+            refreshWidget()
+        }
     }
     var receiptPrompts = ReceiptPrompts() {
         didSet { receiptPrompts.store(in: preferences) }
@@ -205,6 +189,19 @@ final class AppState {
     func dayChanged() {
         if day.sameDay(activeDay) { day = .now }
         activeDay = .now
+        refreshWidget()
+    }
+
+    private func refreshWidget() {
+        guard !isolated, let context = container?.mainContext else { return }
+        WidgetPublisher.refresh(in: context)
+    }
+
+    func receiveHomeAction(_ action: HomeAction) {
+        // Keep a partially filled form intact and avoid stacking the same sheet on reactivation.
+        if action == .addExpense, case .manual = modal?.screen { return }
+        pendingHomeAction = action
+        resumeNotifications()
     }
 
     func open(_ screen: Screen) { modal = Modal(screen: screen) }
@@ -252,6 +249,15 @@ final class AppState {
 
     func resumeNotifications() {
         guard let context = container?.mainContext, modal == nil, !busy else { return }
+        if let action = pendingHomeAction {
+            pendingHomeAction = nil
+            day = .now
+            tab = .ledger
+            if action == .addExpense {
+                open(.manual)
+                return
+            }
+        }
         while !queuedRoutes.isEmpty {
             let route = queuedRoutes.removeFirst()
             do {

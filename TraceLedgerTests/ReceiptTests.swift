@@ -43,7 +43,7 @@ final class ReceiptTests: XCTestCase {
         }
     }
 
-    @MainActor func testTextAndPhotoKeepFixUntilSaveEvenWithoutMerchantMatch() async throws {
+    @MainActor func testTextAndPhotoNeedMerchantMatchBeforeAttachingLocation() async throws {
         let box = try Ledger.container(memory: true)
         let context = box.mainContext
         let locations = Locations(context: context, demo: false, storage: nil)
@@ -56,10 +56,18 @@ final class ReceiptTests: XCTestCase {
             XCTAssertEqual(draft.source, source == .text ? .text : .screenshot)
             XCTAssertTrue(draft.shouldAttachLocation(enabled: true, now: now))
             let count = try context.fetchCount(FetchDescriptor<Visit>())
-            draft.place = try await locations.resolve(fix, bill: draft) { query in
+            draft.place = try? await locations.resolve(fix, bill: draft) { query in
                 XCTAssertEqual(query.keyword, "星巴克")
                 if source == .text { throw LedgerError.network }
                 return MapResponse(status: "1", pois: [])
+            }
+            XCTAssertNil(draft.place)
+            let unmatched = try Ledger.save(draft, in: context)
+            XCTAssertNil(unmatched.visit)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<Visit>()), count)
+            draft.place = try await locations.resolve(fix, bill: draft) { _ in
+                let data = Data(#"{"status":"1","pois":[{"name":"星巴克","distance":25}]}"#.utf8)
+                return try JSONDecoder().decode(MapResponse.self, from: data)
             }
             XCTAssertEqual(try context.fetchCount(FetchDescriptor<Visit>()), count)
             XCTAssertFalse(draft.shouldAttachLocation(enabled: true, now: now))
@@ -67,10 +75,28 @@ final class ReceiptTests: XCTestCase {
             let visit = try XCTUnwrap(bill.visit)
             XCTAssertEqual(visit.place.device, Point(lng: 117.12, lat: 39.12))
             XCTAssertEqual(visit.observedAt, now)
-            XCTAssertFalse(visit.candidate)
+            XCTAssertTrue(visit.candidate)
             XCTAssertEqual(visit.origin, Source.expense.rawValue)
             XCTAssertEqual(try context.fetchCount(FetchDescriptor<Visit>()), count + 1)
         }
+    }
+
+    @MainActor func testNoAutomaticVisitWithoutLookupOrCoverage() async throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        var draft = Draft(product: "Coffee", category: .food, amount: "26", source: .shortcut)
+        let fix = CLLocation(latitude: 39.12, longitude: 117.12)
+        draft.place = try? await locations.capture(bill: draft)
+        XCTAssertNil(draft.place)
+        draft.place = try? await locations.resolve(fix, bill: draft)
+        XCTAssertNil(draft.place)
+        let outside = CLLocation(latitude: 37.75, longitude: -122.4)
+        draft.place = try? await locations.resolve(outside, bill: draft) { _ in
+            XCTFail("不应查询服务范围外的地点")
+            return MapResponse(status: "1", pois: [])
+        }
+        XCTAssertNil(try Ledger.save(draft, in: box.mainContext).visit)
+        XCTAssertEqual(try box.mainContext.fetchCount(FetchDescriptor<Visit>()), 0)
     }
 
     @MainActor func testReceiptLocationRespectsOptInTimeCategoryAndCancellation() async throws {

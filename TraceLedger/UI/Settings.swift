@@ -74,7 +74,7 @@ private struct SettingsDetail: View {
                         AutomaticRecordingToggle()
                         SettingsToggle(
                             title: "记账时补充地点", symbol: "location", isOn: $manager.attach,
-                            explanation: "识别账单时，粘贴文字、选择图片和使用快捷指令都可自动定位。仅限 15 分钟内的餐饮、超市、娱乐和医疗消费，地点随账单保存。")
+                            explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。高德匹配到 500 米内的商户后，才会随账单保存位置。")
                     }
                 case .records:
                     SettingsGroup {

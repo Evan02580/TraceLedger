@@ -31,7 +31,7 @@ final class SpendingCalendarTests: XCTestCase {
             try Ledger.save(.init(product: "测试", amount: "10", time: date), in: context)
         }
         func months() throws -> [Date] {
-            SpendingCalendar.recordedMonths(try context.fetch(SpendingCalendar.reportDates()))
+            SpendingCalendar.recordedPeriods(try context.fetch(SpendingCalendar.reportDates()), period: .month)
         }
         func nearest(_ earlier: Bool) throws -> Bill? {
             try context.fetch(SpendingCalendar.nearestBill(to: january.addingDays(15), earlier: earlier)).first
@@ -43,6 +43,39 @@ final class SpendingCalendarTests: XCTestCase {
         try Ledger.commit(context)
         XCTAssertNil(try nearest(false))
         XCTAssertEqual(try months(), [january, june])
+    }
+
+    @MainActor func testYearRolloverMonthlyNetAndSkippedYears() throws {
+        let box = try Ledger.container(memory: true)
+        let context = box.mainContext
+        let first = try XCTUnwrap(ImportDate().parse("2024/01/01 00:00"))
+        let leapDay = first.addingDays(59)
+        let last = first.addingDays(366).addingTimeInterval(-1)
+        let next = try XCTUnwrap(ImportDate().parse("2026/01/01 00:00"))
+        for date in [first.addingTimeInterval(-1), first, leapDay, last, next] {
+            try Ledger.save(.init(product: "早餐", amount: "10", time: date), in: context)
+        }
+        try Ledger.save(.init(product: "午餐", amount: "8", time: leapDay, refund: "2.50"), in: context)
+        try Ledger.save(.init(product: "退单", amount: "2", time: first.addingDays(60), refund: "2"), in: context)
+        let year = ReportPeriod.year
+        let rows = try context.fetch(year.bills(in: leapDay))
+        XCTAssertEqual(rows.count, 5)
+        let series = year.series(for: leapDay, bills: rows)
+        XCTAssertEqual(series.map(\.cents), [1000, 1550, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000])
+        XCTAssertEqual(series.last?.id.label("yyyy-MM-dd"), "2024-12-01")
+        let days = ReportPeriod.month.series(
+            for: leapDay, bills: try context.fetch(ReportPeriod.month.bills(in: leapDay)))
+        XCTAssertEqual(days.count, 29)
+        XCTAssertEqual(days.last?.cents, 1550)
+        let dates = try context.fetch(SpendingCalendar.reportDates())
+        XCTAssertEqual(year.series(for: leapDay, bills: dates).map(\.cents), series.map(\.cents))
+        XCTAssertEqual(
+            SpendingCalendar.recordedPeriods(dates, period: year).map { $0.label("yyyy") },
+            ["2026", "2024", "2023"])
+        let after = try context.fetch(SpendingCalendar.nearestBill(to: leapDay, earlier: false, period: year))
+        let before = try context.fetch(SpendingCalendar.nearestBill(to: leapDay, earlier: true, period: year))
+        XCTAssertEqual(after.first?.occurredAt, next)
+        XCTAssertEqual(before.first?.occurredAt, first.addingTimeInterval(-1))
     }
 
     func testMonthCalendarUsesMondayAndHandlesLeapDay() throws {

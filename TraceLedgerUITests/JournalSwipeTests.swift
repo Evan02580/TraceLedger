@@ -210,6 +210,37 @@ final class JournalSwipeTests: XCTestCase {
         XCTAssertFalse(weekday(step).isSelected)
     }
 
+    func testSwipeCalendarFromLedgerAndVisits() {
+        app.launch()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月"
+        let current = Calendar.current.dateInterval(of: .month, for: Date())!.start
+        let previous = Calendar.current.date(byAdding: .month, value: -1, to: current)!
+        let lastMonth = formatter.string(from: previous)
+        let thisMonth = formatter.string(from: current)
+
+        for tab in ["账本", "足迹"] {
+            app.buttons[tab].firstMatch.tap()
+            let header = match("选择日期")
+            XCTAssertTrue(header.waitForExistence(timeout: 4))
+            XCTAssertFalse(app.buttons["日历"].exists)
+            header.tap()
+            XCTAssertTrue(app.navigationBars["选择日期"].waitForExistence(timeout: 4))
+            let middle = match(thisMonth + "15日")
+            XCTAssertTrue(middle.waitForExistence(timeout: 4))
+            drag(app, from: 0.24, to: 0.76, y: middle.frame.midY / app.frame.height)
+            let earlier = match(lastMonth + "15日")
+            XCTAssertTrue(earlier.waitForExistence(timeout: 4))
+            drag(app, from: 0.76, to: 0.24, y: earlier.frame.midY / app.frame.height)
+            XCTAssertTrue(middle.waitForExistence(timeout: 4))
+            middle.tap()
+            app.buttons["完成"].firstMatch.tap()
+            XCTAssertTrue(header.waitForExistence(timeout: 4))
+            XCTAssertTrue(header.label.hasPrefix(thisMonth + "15日"))
+        }
+    }
+
     func testMonthBoundaryKeepsTitleAndWeekInSync() {
         app.launch()
         let calendar = Calendar(identifier: .gregorian)
@@ -217,7 +248,7 @@ final class JournalSwipeTests: XCTestCase {
         let label = DateFormatter()
         label.locale = Locale(identifier: "zh_CN")
         label.dateFormat = "yyyy年M月1日"
-        app.buttons["日历"].firstMatch.tap()
+        match("选择日期").tap()
         let start = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label.string(from: .now)))
             .firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 4))

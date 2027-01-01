@@ -44,7 +44,6 @@ struct JournalHeader<Actions: View>: View {
                                 minWidth: 44, minHeight: 44)
                     }
                     actions()
-                    IconButton("日历", "calendar") { state.open(.calendar) }
                 }
             }.padding(.bottom, 9)
             JournalWeeks(day: day, slide: slide)
@@ -325,7 +324,13 @@ struct DayPicker: View {
                         DatePicker("选择日期", selection: $selection, displayedComponents: [.date])
                             .datePickerStyle(.wheel).labelsHidden()
                     } else {
-                        ExpenseMonthGrid(selection: $selection)
+                        HorizontalDatePages(selection: $selection, previous: month(-1), next: month(1)) {
+                            EmptyView()
+                        } page: { date, _ in
+                            VStack(spacing: 10) {
+                                ExpenseMonthGrid(selection: date) { selection = $0 }
+                            }
+                        }
                     }
                 }.panel(12).frame(maxWidth: 560).padding(16)
             }.sheetStyle().navigationTitle("选择日期")
@@ -365,21 +370,25 @@ struct DayPicker: View {
         }
     }
 
+    private func month(_ offset: Int) -> Date? {
+        Calendar.current.date(byAdding: .month, value: offset, to: selection)
+    }
+
     private func shift(_ offset: Int) {
-        if let date = Calendar.current.date(byAdding: .month, value: offset, to: selection) {
-            selection = date
-        }
+        if let date = month(offset) { selection = date }
     }
 }
 
 private struct ExpenseMonthGrid: View {
     @Environment(AppState.self) private var state
-    @Binding private var selection: Date
+    let selection: Date
+    let select: (Date) -> Void
     @Query private var bills: [Bill]
 
-    init(selection: Binding<Date>) {
-        _selection = selection
-        _bills = Query(History.bills(inMonthOf: selection.wrappedValue))
+    init(selection: Date, select: @escaping (Date) -> Void) {
+        self.selection = selection
+        self.select = select
+        _bills = Query(History.bills(inMonthOf: selection))
     }
 
     var body: some View {
@@ -396,7 +405,7 @@ private struct ExpenseMonthGrid: View {
                     ExpenseDate(
                         date: date, selected: date.sameDay(selection), showWeekday: false, cents: amounts[date]
                     ) {
-                        selection = date
+                        select(date)
                     }
                 } else {
                     Color.clear.accessibilityHidden(true)

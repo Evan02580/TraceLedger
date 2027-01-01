@@ -271,7 +271,7 @@ final class JournalUITests: XCTestCase {
         XCTAssertTrue(manual.waitForExistence(timeout: 5))
         let portraitFrame = manual.frame
         XCUIDevice.shared.orientation = .landscapeLeft
-        tap(button("日历"))
+        tap(app.buttons.matching(NSPredicate(format: "label ENDSWITH '，选择日期'")).firstMatch)
         tap(button("回到今天"))
         XCUIDevice.shared.orientation = .portrait
         // The orientation notification can precede the end of the rotation animation.

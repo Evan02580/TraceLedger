@@ -8,6 +8,25 @@ import XCTest
 
 @MainActor
 final class ShortcutLocationTests: XCTestCase {
+    func testUnmatchedMerchantSkipsBillLocationButIndependentShortcutStillRecords() async throws {
+        let box = try Ledger.container(memory: true)
+        let context = box.mainContext
+        let locations = Locations(context: context, demo: false, storage: nil)
+        let fix = CLLocation(latitude: 39.12, longitude: 117.12)
+        let empty: PlaceMatcher.Lookup = { _ in MapResponse(status: "1", pois: []) }
+        var draft = Draft(product: "咖啡", category: .food, amount: "18", source: .shortcut)
+        draft.place = try? await locations.resolve(fix, bill: draft, using: empty)
+        let bill = try Ledger.save(draft, in: context)
+        XCTAssertNil(bill.visit)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Visit>()), 0)
+
+        try await locations.recordShortcut(fix, name: "图书馆", at: fix.timestamp, using: empty)
+        let visit = try XCTUnwrap(context.fetch(FetchDescriptor<Visit>()).first)
+        XCTAssertNil(visit.bill)
+        XCTAssertEqual(visit.place.device, Point(lng: 117.12, lat: 39.12))
+        XCTAssertEqual(visit.title, "图书馆")
+    }
+
     func testSameFixKeepsIdenticalCoordinatesAndPinsAcrossRecordingPaths() async throws {
         let box = try Ledger.container(memory: true)
         let context = box.mainContext

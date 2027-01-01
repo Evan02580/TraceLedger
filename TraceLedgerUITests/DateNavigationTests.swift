@@ -10,12 +10,143 @@ final class DateNavigationTests: XCTestCase {
         app.launchArguments = ["-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
     }
 
+    private var journalHeader: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH '，选择日期'")).firstMatch
+    }
+
     private func drag(at y: CGFloat, right: Bool) {
         let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: y / app.frame.height))
         let rightEdge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: y / app.frame.height))
         let start = right ? left : rightEdge
         let end = right ? rightEdge : left
         start.press(forDuration: 0.055, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.04)
+    }
+
+    private func dragVertically(from y: CGFloat, by dy: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: y))
+        start.press(
+            forDuration: 0.06, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+            withVelocity: .default, thenHoldForDuration: 0.06)
+    }
+
+    func testSwitchByButtonAndBrowseYears() {
+        app.launchArguments.append("-report")
+        app.launch()
+        let month = app.buttons["reportMonth"].firstMatch
+        let year = app.buttons["reportYear"].firstMatch
+        let showYear = app.buttons["年视图"].firstMatch
+        XCTAssertTrue(month.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["上个月"].exists)
+        XCTAssertFalse(app.buttons["下个月"].exists)
+        XCTAssertLessThan(month.frame.midX, showYear.frame.midX)
+        let originalMonth = month.label
+        let currentYear = Calendar.current.component(.year, from: Date())
+        showYear.tap()
+        XCTAssertTrue(year.waitForExistence(timeout: 4))
+        XCTAssertTrue(year.label.contains("\(currentYear)年"))
+        let focus = app.staticTexts["reportMonthFocus"].firstMatch
+        XCTAssertTrue(focus.waitForExistence(timeout: 4))
+        XCTAssertFalse(month.exists)
+        XCTAssertTrue(app.buttons["每月明细"].exists)
+        let y = focus.frame.maxY + 65
+        drag(at: y, right: true)
+        XCTAssertTrue(app.buttons["本年"].waitForExistence(timeout: 4))
+        XCTAssertTrue(year.label.contains("\(currentYear - 1)年"))
+        drag(at: y, right: false)
+        XCTAssertTrue(year.label.contains("\(currentYear)年"))
+        year.tap()
+        let prior = app.buttons["\(currentYear - 1)年"].firstMatch
+        XCTAssertTrue(prior.waitForExistence(timeout: 4))
+        prior.tap()
+        XCTAssertTrue(app.buttons["本年"].waitForExistence(timeout: 4))
+        app.buttons["本年"].tap()
+        XCTAssertTrue(year.label.contains("\(currentYear)年"))
+        app.buttons["月视图"].tap()
+        XCTAssertTrue(month.waitForExistence(timeout: 4))
+        XCTAssertEqual(month.label, originalMonth)
+    }
+
+    func testVerticalThresholdAndLandingAtTop() {
+        app.launchArguments.append("-report")
+        app.launch()
+        let dayFocus = app.staticTexts["reportDayFocus"].firstMatch
+        let monthFocus = app.staticTexts["reportMonthFocus"].firstMatch
+        XCTAssertTrue(dayFocus.waitForExistence(timeout: 5))
+        let original = dayFocus.frame.minY
+        dragVertically(from: 0.57, by: -28)
+        XCTAssertTrue(dayFocus.exists)
+        XCTAssertFalse(monthFocus.exists)
+        dragVertically(from: 0.74, by: -app.frame.height * 0.5)
+        XCTAssertTrue(monthFocus.waitForExistence(timeout: 4))
+        XCTAssertEqual(monthFocus.frame.minY, original, accuracy: 2)
+        XCTAssertFalse(dayFocus.exists)
+        dragVertically(from: 0.27, by: app.frame.height * 0.46)
+        XCTAssertTrue(dayFocus.waitForExistence(timeout: 4))
+        XCTAssertEqual(dayFocus.frame.minY, original, accuracy: 2)
+        XCTAssertFalse(monthFocus.exists)
+    }
+
+    func testExpandedDailyDetailsScrollBeforeChangingPage() {
+        app.launchArguments.append("-report")
+        app.launch()
+        let month = app.buttons["reportMonth"].firstMatch
+        XCTAssertTrue(month.waitForExistence(timeout: 5))
+        drag(at: app.frame.height * 0.35, right: true)
+        XCTAssertTrue(app.buttons["本月"].waitForExistence(timeout: 4))
+        let original = month.label
+        let daily = app.buttons["每日明细"].firstMatch
+        let firstY = daily.frame.midY
+        daily.tap()
+        dragVertically(from: 0.74, by: -155)
+        XCTAssertTrue(month.exists)
+        XCTAssertLessThan(daily.frame.midY, firstY - 80)
+        let annual = app.buttons["reportYear"].firstMatch
+        for _ in 0..<6 where !annual.exists {
+            dragVertically(from: 0.75, by: -app.frame.height * 0.50)
+        }
+        XCTAssertTrue(annual.waitForExistence(timeout: 4))
+        XCTAssertTrue(original.hasPrefix(annual.label))
+        dragVertically(from: 0.30, by: app.frame.height * 0.44)
+        XCTAssertTrue(month.waitForExistence(timeout: 4))
+        XCTAssertEqual(month.label, original)
+        XCTAssertEqual(daily.frame.midY, firstY, accuracy: 2)
+    }
+
+    func testEmptyReportsStillPageInBothDirections() {
+        app.launchArguments = ["-isolated", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        app.buttons["统计"].firstMatch.tap()
+        let emptyMonth = app.staticTexts["这个月还没有支出"].firstMatch
+        XCTAssertTrue(emptyMonth.waitForExistence(timeout: 4))
+        dragVertically(from: 0.72, by: -app.frame.height * 0.42)
+        XCTAssertTrue(app.staticTexts["这一年还没有支出"].firstMatch.waitForExistence(timeout: 4))
+        dragVertically(from: 0.27, by: app.frame.height * 0.42)
+        XCTAssertTrue(emptyMonth.waitForExistence(timeout: 4))
+    }
+
+    func testMonthDetailOpensMatchingReportAndDay() {
+        app.launchArguments.append("-report")
+        app.launch()
+        let year = Calendar.current.component(.year, from: Date()) - 1
+        let showYear = app.buttons["年视图"]
+        XCTAssertTrue(showYear.waitForExistence(timeout: 5))
+        showYear.tap()
+        XCTAssertTrue(app.buttons["每月明细"].waitForExistence(timeout: 5))
+        drag(at: app.frame.height * 0.36, right: true)
+        app.buttons["每月明细"].tap()
+        let june = app.buttons.matching(NSPredicate(format: "label CONTAINS '6月' AND label CONTAINS '12.00'"))
+            .firstMatch
+        XCTAssertTrue(june.waitForExistence(timeout: 4))
+        june.tap()
+        let month = app.buttons["reportMonth"].firstMatch
+        XCTAssertTrue(month.waitForExistence(timeout: 4))
+        XCTAssertTrue(month.label.contains("\(year)年6月"))
+        app.buttons["每日明细"].tap()
+        let day = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '6月15日'")).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 4))
+        day.tap()
+        XCTAssertTrue(journalHeader.waitForExistence(timeout: 4))
+        XCTAssertTrue(journalHeader.label.contains("\(year)年6月15日"))
     }
 
     func testSwipeAcrossChartAndCategoryPreservesChartTaps() throws {
@@ -38,7 +169,7 @@ final class DateNavigationTests: XCTestCase {
         XCTAssertEqual(focus.label, picked)
         XCTAssertEqual(selector.label, current)
         drag(at: chartY, right: true)
-        let jump = app.buttons["回到当月"].firstMatch
+        let jump = app.buttons["本月"].firstMatch
         XCTAssertTrue(jump.waitForExistence(timeout: 4))
         XCTAssertTrue(selector.label.contains(earlierLabel))
         XCTAssertTrue(focus.label.contains("支出最高"))
@@ -57,9 +188,9 @@ final class DateNavigationTests: XCTestCase {
         app.launchArguments.append("-report")
         app.launch()
         let selector = app.buttons["reportMonth"].firstMatch
-        let jump = app.buttons["回到当月"].firstMatch
+        let jump = app.buttons["本月"].firstMatch
         XCTAssertTrue(selector.waitForExistence(timeout: 5))
-        app.buttons["上个月"].firstMatch.tap()
+        drag(at: app.frame.height * 0.35, right: true)
         XCTAssertTrue(jump.waitForExistence(timeout: 4))
         let previousMonth = selector.label
 
@@ -67,12 +198,12 @@ final class DateNavigationTests: XCTestCase {
         let today = app.buttons.matching(NSPredicate(format: "label ENDSWITH '，今天'")).firstMatch
         XCTAssertTrue(today.waitForExistence(timeout: 4))
         XCTAssertTrue(today.isSelected)
-        app.buttons["日历"].firstMatch.tap()
+        journalHeader.tap()
         XCTAssertTrue(app.navigationBars["选择日期"].waitForExistence(timeout: 4))
         app.buttons["下个月"].firstMatch.tap()
         app.buttons["完成"].firstMatch.tap()
         XCTAssertTrue(app.buttons["今天"].firstMatch.waitForExistence(timeout: 4))
-        let header = app.buttons.matching(NSPredicate(format: "label ENDSWITH '，选择日期'")).firstMatch
+        let header = journalHeader
         let selectedDay = header.label
 
         app.buttons["统计"].firstMatch.tap()
@@ -97,7 +228,7 @@ final class DateNavigationTests: XCTestCase {
         let target = app.buttons[historical].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 4))
         target.tap()
-        XCTAssertTrue(app.buttons["回到当月"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["本月"].waitForExistence(timeout: 5))
         let y = app.frame.height * 0.78
         drag(at: y, right: true)
         XCTAssertTrue(selector.label.contains(historical))
@@ -113,7 +244,7 @@ final class DateNavigationTests: XCTestCase {
         let selector = app.buttons["reportMonth"].firstMatch
         XCTAssertTrue(selector.waitForExistence(timeout: 5))
         let current = selector.label
-        let jump = app.buttons["回到当月"].firstMatch
+        let jump = app.buttons["本月"].firstMatch
         XCTAssertFalse(jump.exists)
         selector.tap()
         let lastYear = Calendar(identifier: .gregorian).component(.year, from: .now) - 1
@@ -121,7 +252,7 @@ final class DateNavigationTests: XCTestCase {
         let target = app.buttons[historical].firstMatch
         XCTAssertTrue(target.waitForExistence(timeout: 4))
         XCTAssertLessThan(target.frame.midY, app.frame.height * 0.60)
-        XCTAssertGreaterThan(target.frame.midX, app.frame.width * 0.50)
+        XCTAssertLessThan(target.frame.midX, app.frame.width * 0.50)
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "月份浮窗"
         shot.lifetime = .keepAlways
@@ -145,7 +276,7 @@ final class DateNavigationTests: XCTestCase {
     func testWeeklyAndMonthlyNetSharePrivacy() {
         app.launch()
         let date = app.buttons.matching(NSPredicate(format: "label ENDSWITH '，今天'")).firstMatch
-        let calendar = app.buttons["日历"].firstMatch
+        let calendar = journalHeader
         for expected in ["支出 126.60 元", "金额已隐藏"] {
             XCTAssertTrue(date.waitForExistence(timeout: 5))
             XCTAssertEqual(date.value as? String, expected)

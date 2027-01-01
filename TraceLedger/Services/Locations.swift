@@ -115,10 +115,20 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    func capture(bill: Draft? = nil) async throws -> Place {
+    private var mapLookup: PlaceMatcher.Lookup? {
+        guard storage != nil, let key = Secret.amap.read(), !key.trimmed.isEmpty else { return nil }
+        return { try await ServiceClient.live.lookup($0, key: key) }
+    }
+
+    func capture(bill: Draft) async throws -> Place {
+        // An automatic expense needs a matched merchant. Don't request GPS without a lookup service.
+        let lookup = mapLookup
+        guard demo || lookup != nil else {
+            throw LedgerError.model("未配置高德地图，未自动添加地点。")
+        }
         let fix = try await current()
         try Task.checkCancellation()
-        return try await resolve(fix, bill: bill)
+        return try await resolve(fix, bill: bill, using: lookup)
     }
 
     // The signed shortcut supplies the system action's fix, even when the app was not running.
@@ -172,29 +182,17 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         if demo {
             place.name = bill == nil ? "五大道文化旅游区" : "成都道店"
             place.accuracy = 20
+            place.candidate = bill != nil
             return place
         }
-        let lookup: PlaceMatcher.Lookup
-        guard GCJCoverage.contains(point) else { return place }
-        if let injected {
-            lookup = injected
-        } else if storage != nil, let key = Secret.amap.read(), !key.isEmpty {
-            lookup = { try await ServiceClient.live.lookup($0, key: key) }
-        } else {
+        guard GCJCoverage.contains(point), let lookup = injected ?? mapLookup else {
+            if bill != nil { throw LedgerError.model("无法查询附近商户，未自动添加地点。") }
             return place
         }
         let match: Match?
-        let searchMerchant = bill.map { $0.category.supportsNearbySearch && !$0.product.trimmed.isEmpty } ?? false
-        if let bill, searchMerchant {
-            // Matching only supplies a label. Keep the measured coordinate if the service is unavailable.
-            do {
-                match = try await PlaceMatcher.merchant(
-                    device: point, category: bill.category, product: bill.product, lookup: lookup)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                match = nil
-            }
+        if let bill {
+            match = try await PlaceMatcher.merchant(
+                device: point, category: bill.category, product: bill.product, lookup: lookup)
             try Task.checkCancellation()
         } else if shortcutTime != nil {
             match = await shortcutMatch(point, lookup: lookup)
@@ -203,7 +201,8 @@ final class Locations: NSObject, CLLocationManagerDelegate {
             match = try await PlaceMatcher.independent(device: point, preferred: preferred, lookup: lookup)
         }
         guard let match else {
-            if searchMerchant || shortcutTime != nil { return place }
+            if bill != nil { throw LedgerError.model("500 米内未匹配到商户，未自动添加地点。") }
+            if shortcutTime != nil { return place }
             throw LedgerError.model("200 米内没有匹配到有效地点，本次未记录。")
         }
         // The POI supplies a label only. Even a valid preset can be 200 m from
@@ -212,7 +211,7 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         if place.matchedPreset && !match.isPreset { return place }
         place.name = match.title
         place.matchedPreset = match.isPreset
-        place.candidate = searchMerchant
+        place.candidate = bill != nil
         return place
     }
 

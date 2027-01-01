@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 496" width="1200" height="496" role="img" aria-labelledby="title desc">
+  <title id="title">迹账 · 一天里的消费与足迹</title>
+  <desc id="desc">沿着河岸的三个时间点，咖啡与超市是两笔消费，中间的河畔散步是一条独立足迹。画面用示例数据绘制。</desc>
+  <defs>
+    <clipPath id="paper"><rect width="1200" height="496" rx="34"/></clipPath>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#accfff"/><stop offset=".62" stop-color="#e2edff"/><stop offset="1" stop-color="#fff2d5"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#8dbaf4"/><stop offset="1" stop-color="#dceeff"/>
+    </linearGradient>
+    <g id="spoke" fill="none" stroke="#527ebf">
+      <path d="M0 0V-112M0-83L22-104M0-83L-22-104" stroke-width="1.4"/>
+      <rect x="-7" y="-119" rx="4" width="14" height="10" fill="#f7fbff" stroke-width="3"/>
+    </g>
+    <g id="octant"><use xlink:href="#spoke"/><use xlink:href="#spoke" transform="rotate(15)"/><use xlink:href="#spoke" transform="rotate(30)"/></g>
+    <g id="tower">
+      <rect width="48" height="143" rx="3"/>
+      <path d="M8 10V135 M16 10V135 M24 10V135 M32 10V135 M40 10V135" stroke="#e6f3ff" opacity=".35" stroke-width="3"/>
+    </g>
+    <g id="tree">
+      <circle cy="-13" r="16" fill="#398684"/>
+      <circle cx="-10" cy="-6" r="11" fill="#68ae92"/>
+      <path d="M0 0V10" stroke="#416995" stroke-width="4"/>
+    </g>
+    <g id="stop" stroke="none">
+      <path d="M-12 26L0 41 12 26" fill="currentColor" stroke="#f6faff" stroke-width="7" stroke-linejoin="round"/>
+      <circle r="35" fill="currentColor" stroke="#f6faff" stroke-width="6"/>
+      <path d="M-13 24L0 41 13 24" fill="currentColor"/>
+    </g>
+  </defs>
+  <g clip-path="url(#paper)">
+    <rect width="1200" height="496" fill="#f6faff"/>
+    <rect width="1200" height="228" fill="url(#sky)"/>
+    <circle cx="355" cy="123" r="61" fill="#ffdc82"/>
+    <g fill="#fff" opacity=".78">
+      <rect x="112" y="60" width="133" height="10" rx="5"/><rect x="152" y="47" width="65" height="9" rx="4.5"/>
+      <rect x="507" y="95" width="126" height="10" rx="5"/><rect x="490" y="110" width="72" height="5" rx="2"/>
+      <rect x="943" y="53" width="153" height="12" rx="6"/><rect x="979" y="39" width="89" height="8" rx="4"/>
+    </g>
+    <path d="M417 48q9-2 17 6 5-10 15-12m-1 26q6-2 13 4 6-8 12-9" fill="none" stroke="#527ebf" stroke-width="3" stroke-linecap="round"/>
+    <path fill="#b2ceef" d="M0 168h102v-44h39v35h43v-21h58v50h47v-37h23v24h57v-24h45v28h42v-42h24v24h37v-13h49v38h133v-32h64v29h88v-27h78v26h43v-78h44v43h76v-15h46v35h72v64H0z"/>
+    <g fill="#83abe0">
+      <use xlink:href="#tower" x="19" y="109"/><use xlink:href="#tower" x="67" y="151"/>
+      <use xlink:href="#tower" x="165" y="96"/><path d="M165 96l48-17v17z"/>
+      <use xlink:href="#tower" x="232" y="156"/><use xlink:href="#tower" x="401" y="165"/>
+      <use xlink:href="#tower" x="538" y="175"/><use xlink:href="#tower" x="917" y="148"/>
+      <use xlink:href="#tower" x="1049" y="117"/><use xlink:href="#tower" x="1134" y="67"/>
+      <path d="M1146 67V54h23v13zm-116 138v-58h-46v58z"/>
+    </g>
+    <g fill="#487cbe"><use xlink:href="#tower" x="101" y="153"/><use xlink:href="#tower" x="1105" y="145"/></g>
+    <g transform="translate(769 146)">
+      <circle r="106" fill="#fff" fill-opacity=".19" stroke="#527ebf" stroke-width="4"/>
+      <circle r="98" fill="none" stroke="#7297c9" stroke-width="2"/>
+      <use xlink:href="#octant"/><use xlink:href="#octant" transform="rotate(45)"/><use xlink:href="#octant" transform="rotate(90)"/>
+      <use xlink:href="#octant" transform="rotate(135)"/><use xlink:href="#octant" transform="rotate(180)"/>
+      <use xlink:href="#octant" transform="rotate(225)"/><use xlink:href="#octant" transform="rotate(270)"/><use xlink:href="#octant" transform="rotate(315)"/>
+      <path d="M-45 93L0 0 45 93" fill="none" stroke="#2d5d9e" stroke-width="9"/>
+      <circle r="10" fill="#fff" stroke="#386ab1" stroke-width="6"/>
+    </g>
+    <path fill="#4f82bd" d="M0 210q92-23 245 1t264-6q73-11 142 12h260q93-12 144-9t145-10v48H0z"/>
+    <g>
+      <use xlink:href="#tree" x="4" y="206"/><use xlink:href="#tree" x="34" y="204"/><use xlink:href="#tree" x="67" y="201"/>
+      <use xlink:href="#tree" x="137" y="202"/><use xlink:href="#tree" x="169" y="204"/><use xlink:href="#tree" x="213" y="203"/>
+      <use xlink:href="#tree" x="978" y="207"/><use xlink:href="#tree" x="1012" y="201"/><use xlink:href="#tree" x="1045" y="200"/>
+      <use xlink:href="#tree" x="1166" y="198"/><use xlink:href="#tree" x="1196" y="196"/>
+    </g>
+    <rect y="226" width="1200" height="112" fill="url(#water)"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M212 245q75-73 150 0m0 0q75-73 150 0m0 0q75-73 150 0" stroke="#3866a0" stroke-width="9"/>
+      <path d="M180 207H679" stroke="#39649e" stroke-width="12"/>
+      <path d="M180 199H679" stroke="#fff6dd" stroke-width="5"/>
+      <path d="M329 243h47m-70 12h88m-68 13h37m-48 14h67" stroke="#fff0bb" stroke-width="5"/>
+      <path d="M60 246h86m301 26h54m370-27h122m-65 12h36m147-17h56m47 26h68M78 264h16m391-9h16" stroke="white" stroke-width="4" opacity=".74"/>
+    </g>
+    <g transform="translate(691 243)">
+      <path d="M0 12h95l-14 14H13z" fill="#244983"/>
+      <path d="M18-3h46l12 15H15z" fill="#fff"/>
+      <path d="M23 4h19m6 0h14" stroke="#5e96da" stroke-width="6"/>
+      <path d="M48-3v-21l19 6-19 6" fill="#e86b42" stroke="#e86b42" stroke-width="2"/>
+    </g>
+    <path fill="#f6faff" d="M0 285q194 53 395 15t411 0q193 38 394-21v217H0z"/>
+    <path d="M-20 338Q180 392 387 355T802 355Q1008 392 1220 333" fill="none" stroke="#94b6e0" stroke-width="5" stroke-linecap="round" stroke-dasharray="11 13"/>
+    <g fill="none" stroke="white" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+      <g transform="translate(188 321)">
+        <use xlink:href="#stop" color="#265ae4"/>
+        <path d="M-15-5H8V4Q8 13-3 13T-15 4ZM8-3H13A5 5 0 0 1 13 7H8M-9-18v5M1-18v5M-15 18H13"/>
+      </g>
+      <g transform="translate(600 297)">
+        <use xlink:href="#stop" color="#08765d"/>
+        <path d="M0 18Q-14 2-14-5a14 14 0 1 1 28 0Q14 2 0 18Z"/><circle cy="-5" r="4.5"/>
+      </g>
+      <g transform="translate(1010 321)">
+        <use xlink:href="#stop" color="#265ae4"/>
+        <path d="M-14-7H14L17 15H-17ZM-7-4V-10a7 7 0 1 1 14 0V-4"/>
+      </g>
+    </g>
+    <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,PingFang SC,sans-serif" text-anchor="middle" font-weight="600">
+      <g fill="#526888" font-size="33"><text x="188" y="401">15:42</text><text x="600" y="401">16:30</text><text x="1010" y="401">18:26</text></g>
+      <g fill="#112341" font-size="40"><text x="188" y="455">咖啡 ¥18.00</text><text x="600" y="455">河畔散步</text><text x="1010" y="455">超市 ¥63.80</text></g>
+    </g>
+  </g>
+</svg>

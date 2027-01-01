@@ -1,0 +1,10 @@
+{
+  "indentation": { "spaces": 4 },
+  "lineLength": 116,
+  "indentConditionalCompilationBlocks": false,
+  "lineBreakAroundMultilineExpressionChainComponents": false,
+  "prioritizeKeepingFunctionOutputTogether": true,
+  "respectsExistingLineBreaks": true,
+  "multilineTrailingCommaBehavior": "keptAsWritten",
+  "version": 1
+}

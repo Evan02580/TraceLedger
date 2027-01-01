@@ -1,0 +1,342 @@
+import SwiftData
+import SwiftUI
+
+struct JournalHeader<Actions: View>: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 30
+    let day: Date
+    let slide: JournalSlide
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            let layout =
+                textSize >= .xxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Button {
+                    state.open(.calendar)
+                } label: {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(day.label("M月d日")).font(.system(size: titleSize, weight: .bold)).lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .opacity(slide.amountOpacity)
+                            .animation(
+                                reduce ? nil : .easeInOut(duration: 0.13).delay(slide.amountOpacity == 0 ? 0.1 : 0),
+                                value: slide.amountOpacity)
+                        Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold))
+                    }.frame(minHeight: 44)
+                }
+                .accessibilityLabel("\(day.label("yyyy年M月d日 EEEE"))，选择日期")
+                .buttonStyle(Press())
+                HStack(spacing: 2) {
+                    if Calendar.current.isDateInToday(day) || textSize >= .xxLarge { DemoTag() }
+                    Spacer(minLength: 0)
+                    if state.journalWeekOffset != 0 {
+                        Button(day.sameDay(.now) ? "今天" : "返回") { state.journalWeekOffset = 0 }
+                            .font(.subheadline.bold()).foregroundStyle(Ink.accent)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityHint("回到选中日期所在的周")
+                    } else if !Calendar.current.isDateInToday(day) {
+                        Button("今天") { state.day = Date() }
+                            .font(.subheadline.bold()).foregroundStyle(Ink.accent).frame(
+                                minWidth: 44, minHeight: 44)
+                    }
+                    actions()
+                    IconButton("日历", "calendar") { state.open(.calendar) }
+                }
+            }.padding(.bottom, 9)
+            JournalWeeks(day: day, slide: slide)
+        }.swipeRegion(.week).padding(.bottom, 12)
+    }
+}
+
+private struct JournalWeeks: View {
+    @Environment(AppState.self) private var state
+    let day: Date
+    let slide: JournalSlide
+
+    var body: some View {
+        let monday = state.journalWeekStart
+        let destination = slide.browsingWeek ? day : day.addingDays(slide.step)
+        let next =
+            slide.browsingWeek
+            ? monday.addingDays(slide.step) : Calendar.current.startOfDay(for: destination.week[0])
+        let moving = slide.step != 0 && next != monday
+        ZStack {
+            WeekStrip(monday: monday, selection: day)
+                .id(monday)
+                .offset(x: moving ? slide.translation : 0)
+            if moving {
+                WeekStrip(monday: next, selection: destination)
+                    .id(next)
+                    .offset(x: slide.translation + (slide.step > 0 ? slide.width : -slide.width))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(!slide.settling)
+    }
+}
+
+private struct WeekStrip: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Query private var bills: [Bill]
+    @State private var drop: WeekDrop?
+    let dates: [Date]
+    let selected: Int?
+
+    init(monday: Date, selection: Date) {
+        let week = monday.week
+        dates = week
+        let column = week.firstIndex { $0.sameDay(selection) }
+        selected = column
+        _drop = State(initialValue: column.map { WeekDrop(from: $0, to: $0) })
+        _bills = Query(History.bills(from: monday, until: monday.addingDays(7)))
+    }
+
+    var body: some View {
+        let amounts = SpendingCalendar.dailyTotals(bills)
+        HStack(spacing: 0) {
+            ForEach(dates.indices, id: \.self) { index in
+                let date = dates[index]
+                ExpenseDate(
+                    date: date, selected: index == selected, showWeekday: true,
+                    cents: amounts[date], drop: drop?.inColumn(index)
+                ) {
+                    state.day = date
+                }
+                .accessibilityIdentifier("journalWeek-" + date.label("yyyy-MM-dd"))
+                .accessibilityAction(named: "上一周") { state.journalWeekOffset -= 1 }
+                .accessibilityAction(named: "下一周") { state.journalWeekOffset += 1 }
+            }
+        }
+        .onChange(of: selected) { old, new in
+            withAnimation(reduce ? nil : .smooth(duration: 0.34)) {
+                drop = new.map { WeekDrop(from: old ?? $0, to: $0) }
+            }
+        }
+    }
+}
+
+/// Every date paints the same moving mask in local coordinates. The number stays legible
+/// where the droplet crosses it, even when a tap jumps over intermediate days.
+private struct WeekDrop: Shape {
+    let from: Int
+    let to: Int
+    private var column = 0
+    var animatableData: CGFloat
+
+    init(from: Int, to: Int) {
+        self.from = from
+        self.to = to
+        animatableData = CGFloat(to)
+    }
+
+    func inColumn(_ index: Int) -> Self {
+        var copy = self
+        copy.column = index
+        return copy
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let progress = (animatableData - CGFloat(from)) / CGFloat(to == from ? 1 : to - from)
+        let stretch = sin(.pi * min(1, max(0, progress)))
+        let radius = min(rect.width, rect.height) / 2
+        let direction: CGFloat = to >= from ? 1 : -1
+        let x = rect.midX + (animatableData - CGFloat(column)) * rect.width + direction * stretch * radius * 0.5
+        let tail = 1 + stretch * 1.12
+        func point(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint {
+            CGPoint(x: x + dx * direction * radius, y: rect.midY + dy * radius * (1 - 0.1 * stretch))
+        }
+        var path = Path()
+        let k: CGFloat = 0.552285
+        path.move(to: point(0, -1))
+        path.addCurve(to: point(1, 0), control1: point(k, -1), control2: point(1, -k))
+        path.addCurve(to: point(0, 1), control1: point(1, k), control2: point(k, 1))
+        path.addCurve(
+            to: point(-tail, 0), control1: point(-k * tail, 1), control2: point(-tail, k * (1 - 0.6 * stretch)))
+        path.addCurve(
+            to: point(0, -1), control1: point(-tail, -k * (1 - 0.6 * stretch)), control2: point(-k * tail, -1))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ExpenseDate: View {
+    @Environment(AppState.self) private var state
+    let date: Date
+    let selected: Bool
+    let showWeekday: Bool
+    let cents: Int?
+    var drop: WeekDrop? = nil
+    let action: () -> Void
+
+    private var amount: String {
+        guard let cents else { return "—" }
+        if state.masked { return "•••" }
+        if cents >= 1_000_000 {
+            let useYi = cents >= 10_000_000_000
+            let value = Double(cents) / (useYi ? 10_000_000_000 : 1_000_000)
+            return "¥" + value.formatted(.number.precision(.fractionLength(0...2))) + (useYi ? "亿" : "万")
+        }
+        return "¥" + Money.string(cents, grouped: false)
+    }
+
+    private var spokenAmount: String {
+        guard let cents else { return "没有账单" }
+        return state.masked ? "金额已隐藏" : "支出 " + Money.string(cents) + " 元"
+    }
+
+    var body: some View {
+        let today = Calendar.current.isDateInToday(date)
+        Button(action: action) {
+            VStack(spacing: 2) {
+                if showWeekday {
+                    Text(date.label("EEEEE")).font(.caption).foregroundStyle(selected ? Ink.accent : Ink.sub)
+                }
+                let number = Text(date.label("d")).font(.body.weight(.semibold)).monospacedDigit()
+                    .padding(3).frame(minWidth: 30, minHeight: 30)
+                    .frame(maxWidth: .infinity)
+                let fixedSelection = selected && !showWeekday
+                number.foregroundStyle(fixedSelection ? .white : today ? Ink.accent : Ink.main)
+                    .background(fixedSelection ? Ink.button : today ? Ink.chip : .clear, in: Circle())
+                    .overlay {
+                        if let drop {
+                            number.foregroundStyle(.white).background(Ink.button)
+                                .mask(drop).clipped().accessibilityHidden(true)
+                        }
+                    }
+                Text(amount).font(.caption2.weight(.medium)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .padding(.horizontal, 2)
+                    .foregroundStyle(cents == nil ? Ink.sub.opacity(0.55) : selected ? Ink.accent : Ink.sub)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }.buttonStyle(Press())
+            .accessibilityLabel(date.label("yyyy年M月d日 EEEE") + (today ? "，今天" : ""))
+            .accessibilityValue(spokenAmount)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct DayPicker: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.dismiss) private var dismiss
+    @State var selection: Date
+    @State private var showingWheel = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 10) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            monthButton
+                            Spacer(minLength: 0)
+                            controls.fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading) {
+                            monthButton
+                            controls
+                        }
+                    }
+                    if showingWheel {
+                        DatePicker("选择日期", selection: $selection, displayedComponents: [.date])
+                            .datePickerStyle(.wheel).labelsHidden()
+                    } else {
+                        ExpenseMonthGrid(selection: $selection)
+                    }
+                }.panel(12).frame(maxWidth: 560).padding(16)
+            }.sheetStyle().navigationTitle("选择日期")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") {
+                            state.day = selection
+                            dismiss()
+                        }
+                    }
+                }
+        }.presentationDetents([.height(560), .large])
+    }
+
+    private var monthButton: some View {
+        Button {
+            showingWheel.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text(selection.label("yyyy年M月")).font(.headline)
+                Image(systemName: showingWheel ? "chevron.up" : "chevron.down").font(.caption.bold())
+                    .foregroundStyle(Ink.accent)
+            }.fixedSize(horizontal: true, vertical: false).frame(minHeight: 44)
+        }.buttonStyle(Press()).accessibilityHint(showingWheel ? "查看当月日历" : "快速选择年月")
+    }
+
+    private var controls: some View {
+        HStack(spacing: 2) {
+            Button("回到今天") {
+                state.day = .now
+                dismiss()
+            }.font(.subheadline.weight(.medium)).foregroundStyle(Ink.accent)
+                .frame(minHeight: 44)
+            IconButton("上个月", "chevron.left", accent: true) { shift(-1) }
+            IconButton("下个月", "chevron.right", accent: true) { shift(1) }
+        }
+    }
+
+    private func shift(_ offset: Int) {
+        if let date = Calendar.current.date(byAdding: .month, value: offset, to: selection) {
+            selection = date
+        }
+    }
+}
+
+private struct ExpenseMonthGrid: View {
+    @Environment(AppState.self) private var state
+    @Binding private var selection: Date
+    @Query private var bills: [Bill]
+
+    init(selection: Binding<Date>) {
+        _selection = selection
+        _bills = Query(History.bills(inMonthOf: selection.wrappedValue))
+    }
+
+    var body: some View {
+        let amounts = SpendingCalendar.dailyTotals(bills)
+        let cells = SpendingCalendar.monthCells(containing: selection)
+        let selectedAmount = amounts[Calendar.current.startOfDay(for: selection)] ?? 0
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 6) {
+            ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
+                Text(day).font(.caption).foregroundStyle(Ink.sub)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge).accessibilityHidden(true)
+            }
+            ForEach(cells.indices, id: \.self) { index in
+                if let date = cells[index] {
+                    ExpenseDate(
+                        date: date, selected: date.sameDay(selection), showWeekday: false, cents: amounts[date]
+                    ) {
+                        selection = date
+                    }
+                } else {
+                    Color.clear.accessibilityHidden(true)
+                }
+            }
+        }
+        Divider()
+        HStack {
+            Text(selection.label("M月d日") + "支出").foregroundStyle(Ink.sub)
+            Spacer()
+            Text(state.masked ? "¥••••" : "¥" + Money.string(selectedAmount))
+                .monospacedDigit().fontWeight(.semibold)
+        }.font(.subheadline)
+    }
+}

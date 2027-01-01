@@ -1,0 +1,65 @@
+# 本地调研、原始模板、测试记录和个人资料
+/资料/
+/Review/
+/experiments/
+/design-system/
+/*.shortcut
+/*.xlsx
+/*.csv
+/*.tsv
+/exports/
+*.store
+*.store-*
+*.sqlite
+*.sqlite-*
+
+# 签名、开发账号和本机配置
+*.local.xcconfig
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.cer
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+Secrets.plist
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+DerivedData/
+build/
+.build/
+*.xcresult/
+*.xcarchive/
+*.dSYM/
+*.dSYM.zip
+*.ipa
+*.app/
+
+# macOS 和辅助工具
+.DS_Store
+._*
+__pycache__/
+*.py[cod]
+.venv/
+
+# README 只采用手绘的矢量示意图，避免误提交设备截图和录屏
+/assets/readme/*
+!/assets/readme/*.svg
+/screenshots/
+/Screenshots/
+/*.png
+/*.jpg
+/*.jpeg
+/*.heic
+/*.mov
+/*.mp4
+
+# 仅本机生效的项目记忆
+/AGENTS.md

@@ -1,0 +1,247 @@
+#if targetEnvironment(simulator)
+import XCTest
+
+@MainActor
+final class JournalSwipeTests: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    }
+    private func match(_ text: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func assertDay(_ step: Int, line: UInt = #line) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日"
+        let today = Date()
+        let day = Calendar.current.date(byAdding: .day, value: step, to: today)!
+        let prefix = formatter.string(from: day)
+        let header = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH '选择日期'", prefix)
+        ).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 3), prefix, line: line)
+        XCTAssertFalse(app.buttons["撤销"].exists, line: line)
+    }
+
+    private func weekday(_ offset: Int) -> XCUIElement {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = Calendar.current.date(byAdding: .day, value: offset, to: Date())!
+        return app.buttons["journalWeek-" + formatter.string(from: day)].firstMatch
+    }
+
+    private func drag(_ element: XCUIElement, from x: CGFloat, to endX: CGFloat, y: CGFloat = 0.5) {
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+        let end = element.coordinate(withNormalizedOffset: CGVector(dx: endX, dy: y))
+        start.press(forDuration: 0.055, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.04)
+    }
+    private func screenshot(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    private func checkShortSwipeAndDelete(
+        _ row: XCUIElement, screenshot name: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let closed = row.frame
+        let delete = app.buttons["删除"].firstMatch
+        let undo = app.buttons["撤销"].firstMatch
+        drag(row, from: 0.90, to: 0.66)
+        XCTAssertTrue(delete.waitForExistence(timeout: 3), file: file, line: line)
+        XCTAssertTrue(delete.isHittable, file: file, line: line)
+        let button = delete.frame
+        screenshot(name)
+        XCTAssertEqual(button.width, 44, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(button.height, 44, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(button.midY, closed.midY, accuracy: 1, file: file, line: line)
+        // SwiftUI may clip the leading edge of a translated row. Only its trailing edge borders the button.
+        XCTAssertEqual(button.minX - row.frame.maxX, 16, accuracy: 1, file: file, line: line)
+        drag(row, from: 0.38, to: 0.78)
+        XCTAssertTrue(delete.waitForNonExistence(timeout: 3), file: file, line: line)
+        XCTAssertFalse(undo.exists, file: file, line: line)
+        assertDay(-1, line: line)
+        app.buttons["今天"].firstMatch.tap()
+        assertDay(0, line: line)
+        XCTAssertTrue(row.waitForExistence(timeout: 3), file: file, line: line)
+        XCTAssertTrue(row.isHittable, file: file, line: line)
+        XCTAssertEqual(row.frame.maxX, closed.maxX, accuracy: 1, file: file, line: line)
+
+        drag(row, from: 0.90, to: 0.66)
+        XCTAssertTrue(delete.waitForExistence(timeout: 3), file: file, line: line)
+        XCTAssertTrue(delete.isHittable, file: file, line: line)
+        delete.tap()
+    }
+
+    func testBillSlideAndRestore() {
+        app.launch()
+        let first = match("盒马鲜生")
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        let second = match("Manner Coffee")
+        XCTAssertTrue(second.exists)
+        XCTAssertEqual(first.frame.height, second.frame.height, accuracy: 1)
+        checkShortSwipeAndDelete(first, screenshot: "左滑删除")
+        let undo = app.buttons["撤销"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertFalse(first.exists)
+        XCTAssertTrue(second.exists)
+        XCTAssertTrue(app.alerts.count == 0)
+        screenshot("账单撤销")
+        undo.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 3))
+        XCTAssertFalse(undo.exists)
+        drag(first, from: 0.92, to: 0.12)
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertFalse(first.exists)
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 7))
+        XCTAssertFalse(first.exists)
+        XCTAssertTrue(second.exists)
+    }
+
+    func testDeleteFromVisitDetailAndUndo() {
+        app.launchArguments.append("-map")
+        app.launch()
+        let first = match("盒马鲜生")
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        first.tap()
+        XCTAssertTrue(app.navigationBars["位置详情"].waitForExistence(timeout: 6))
+        let remove = app.buttons["删除地点"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 4))
+        if !remove.isHittable { app.swipeUp() }
+        XCTAssertTrue(remove.isHittable)
+        XCTAssertGreaterThanOrEqual(remove.frame.height, 44)
+        screenshot("位置详情删除")
+        remove.tap()
+        let undo = app.buttons["撤销"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 4))
+        XCTAssertFalse(first.exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        undo.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+    }
+
+    func testVisitSlideAndRestore() {
+        app.launchArguments.append("-map")
+        app.launch()
+        let first = match("盒马鲜生")
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        XCTAssertTrue(first.label.contains("标记 7"))
+        XCTAssertEqual(first.frame.height, match("定时记录").frame.height, accuracy: 1)
+        checkShortSwipeAndDelete(first, screenshot: "位置左滑")
+        let undo = app.buttons["撤销"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertFalse(first.exists)
+        XCTAssertTrue(app.alerts.count == 0)
+        screenshot("位置撤销")
+        undo.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
+        drag(first, from: 0.90, to: 0.12)
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertFalse(first.exists)
+        XCTAssertEqual(app.alerts.count, 0)
+        undo.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 4))
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
+        app.buttons["账本"].firstMatch.tap()
+        XCTAssertTrue(match("盒马鲜生").waitForExistence(timeout: 4))
+        XCTAssertTrue(match("盒马鲜生").label.contains("天津大悦城"))
+    }
+
+    func testVisitDayWeekAndMap() {
+        app.launchArguments.append("-map")
+        app.launch()
+        let row = match("盒马鲜生")
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        let strip = app.buttons.matching(NSPredicate(format: "label ENDSWITH '，今天'")).firstMatch
+        XCTAssertEqual(strip.value as? String, "支出 126.60 元")
+        screenshot("足迹编号")
+        app.buttons["展开地图"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["当天足迹"].waitForExistence(timeout: 5))
+        screenshot("展开足迹")
+        app.buttons["完成"].firstMatch.tap()
+        drag(row, from: 0.16, to: 0.83)
+        assertDay(-1)
+        drag(app, from: 0.82, to: 0.16, y: 0.34)
+        assertDay(0)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        drag(row, from: 0.85, to: 0.16, y: 0.96)
+        assertDay(1)
+        app.buttons["今天"].firstMatch.tap()
+        assertDay(0)
+        let header = match("选择日期")
+        drag(header, from: 0.1, to: 0.92)
+        XCTAssertTrue(weekday(-7).waitForExistence(timeout: 4))
+        assertDay(0)
+        XCTAssertTrue(row.exists)
+        XCTAssertTrue(app.staticTexts["7 条记录"].exists)
+        XCTAssertFalse(weekday(-7).isSelected)
+        XCTAssertTrue((weekday(-7).value as? String)?.contains("支出") == true)
+        weekday(-7).tap()
+        assertDay(-7)
+        XCTAssertTrue(weekday(-7).isSelected)
+        app.buttons["账本"].firstMatch.tap()
+        assertDay(-7)
+    }
+
+    func testBrowseSeveralWeeksThenChangeDay() {
+        app.launch()
+        let row = match("盒马鲜生")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        for offset in [-7, -14, -21, -28, -35] {
+            let source = weekday(offset + 7)
+            XCTAssertTrue(source.waitForExistence(timeout: 5))
+            drag(app, from: 0.18, to: 0.82, y: source.frame.midY / app.frame.height)
+            XCTAssertTrue(weekday(offset).waitForExistence(timeout: 4))
+            assertDay(0)
+            XCTAssertTrue(row.exists)
+        }
+        XCTAssertTrue((weekday(-35).value as? String)?.contains("支出") == true)
+        drag(row, from: 0.14, to: 0.81)
+        assertDay(-1)
+        XCTAssertTrue(weekday(-1).waitForExistence(timeout: 4))
+        XCTAssertTrue(weekday(-1).isSelected)
+        XCTAssertFalse(weekday(-35).exists)
+    }
+
+    func testDateStripDayAndDividerAreIndependent() {
+        app.launch()
+        let first = match("盒马鲜生")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        assertDay(0)
+        drag(app, from: 0.62, to: 0.55, y: 0.32)
+        assertDay(0)
+        XCTAssertTrue(first.isHittable)
+        drag(first, from: 0.18, to: 0.83)
+        assertDay(-1)
+        XCTAssertTrue(match("滴滴出行").waitForExistence(timeout: 3))
+        drag(app, from: 0.83, to: 0.18, y: 0.32)
+        assertDay(0)
+        drag(first, from: 0.85, to: 0.2, y: 0.96)
+        assertDay(1)
+        drag(app, from: 0.15, to: 0.75, y: 0.32)
+        assertDay(0)
+        let strip = app.buttons.matching(NSPredicate(format: "label ENDSWITH '，今天'")).firstMatch
+        let start = app.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.86, dy: strip.frame.midY / app.frame.height))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -185, dy: 0)))
+        XCTAssertTrue(weekday(7).waitForExistence(timeout: 4))
+        assertDay(0)
+        XCTAssertTrue(first.exists)
+        XCTAssertFalse(weekday(7).isSelected)
+        screenshot("浏览下一周")
+        let header = match("选择日期")
+        drag(header, from: 0.1, to: 0.92)
+        XCTAssertTrue(weekday(0).waitForExistence(timeout: 4))
+        assertDay(0)
+        XCTAssertTrue(weekday(0).isSelected)
+        XCTAssertTrue(first.exists)
+    }
+}
+#endif

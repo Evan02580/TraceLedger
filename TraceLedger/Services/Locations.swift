@@ -3,6 +3,18 @@ import Foundation
 import Observation
 import SwiftData
 
+extension Place {
+    // Both the shortcut placemark and Core Location supply a device fix.
+    // Keep the original precision, independent of the current map projection.
+    init(fix: CLLocation, at time: Date, name: String) {
+        let point = Point(lng: fix.coordinate.longitude, lat: fix.coordinate.latitude)
+        let accuracy = fix.horizontalAccuracy
+        self.init(
+            name: name, observedAt: time, device: point,
+            accuracy: accuracy.isFinite && accuracy > 0 ? accuracy : nil)
+    }
+}
+
 enum LocationFixPolicy {
     // A cached kilometre-scale fix is unsuitable for 100 m name reuse.
     static func best(in fixes: [CLLocation], now: Date = .now) -> CLLocation? {
@@ -142,11 +154,8 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         _ fix: CLLocation, bill: Draft?, using injected: PlaceMatcher.Lookup? = nil,
         shortcutTime: Date? = nil, fallbackName: String? = nil
     ) async throws -> Place {
-        let point = Point(lng: fix.coordinate.longitude, lat: fix.coordinate.latitude)
-        guard point.valid else { throw LedgerError.timedOut }
-        var place = Place(
-            name: fallbackName?.trimmed ?? "", observedAt: shortcutTime ?? fix.timestamp, device: point,
-            accuracy: fix.horizontalAccuracy > 0 ? fix.horizontalAccuracy : nil)
+        var place = Place(fix: fix, at: shortcutTime ?? fix.timestamp, name: fallbackName?.trimmed ?? "")
+        guard let point = place.device, point.valid else { throw LedgerError.timedOut }
         if bill == nil {
             let previous = try Ledger.previousIndependent(at: place.observedAt, in: context)
             if let reused = PlaceMatcher.reusingName(from: previous, for: place) { return reused }
@@ -177,23 +186,31 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         let match: Match?
         let searchMerchant = bill.map { $0.category.supportsNearbySearch && !$0.product.trimmed.isEmpty } ?? false
         if let bill, searchMerchant {
-            match = try await PlaceMatcher.merchant(
-                device: point, category: bill.category, product: bill.product, lookup: lookup)
+            // Matching only supplies a label. Keep the measured coordinate if the service is unavailable.
+            do {
+                match = try await PlaceMatcher.merchant(
+                    device: point, category: bill.category, product: bill.product, lookup: lookup)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                match = nil
+            }
+            try Task.checkCancellation()
         } else if shortcutTime != nil {
             match = await shortcutMatch(point, lookup: lookup)
             try Task.checkCancellation()
-            if match == nil { return place }
         } else {
             match = try await PlaceMatcher.independent(device: point, preferred: preferred, lookup: lookup)
         }
         guard let match else {
-            throw LedgerError.model(searchMerchant ? "500 米内未匹配到商户，可手动填写地点。" : "200 米内没有匹配到有效地点，本次未记录。")
+            if searchMerchant || shortcutTime != nil { return place }
+            throw LedgerError.model("200 米内没有匹配到有效地点，本次未记录。")
         }
-        if place.matchedPreset && !match.isPreset { return place }
-        place.name = match.title
         // The POI supplies a label only. Even a valid preset can be 200 m from
         // the actual fix. Both exported coordinates must describe that same fix.
         place.amap = point.forAMap
+        if place.matchedPreset && !match.isPreset { return place }
+        place.name = match.title
         place.matchedPreset = match.isPreset
         place.candidate = searchMerchant
         return place

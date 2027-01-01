@@ -18,7 +18,8 @@ struct ExpenseForm: View {
     @Environment(Locations.self) private var locations
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var type
-    private let initial: Draft
+    // The parent can recompute Date.now while this sheet is open. Keep the baseline with the draft.
+    @State private var initial: Draft
     private let editing: Bill?
     private let pending: PendingReceipt?
     private let input: ReceiptInput
@@ -51,7 +52,7 @@ struct ExpenseForm: View {
         initial: Draft, editing: Bill? = nil, recognition: Recognition? = nil,
         pending: PendingReceipt? = nil, input: ReceiptInput = .select
     ) {
-        self.initial = initial
+        _initial = State(initialValue: initial)
         self.editing = editing
         self.pending = pending
         self.input = input
@@ -76,16 +77,11 @@ struct ExpenseForm: View {
                 if isNew {
                     ReceiptInputBar(
                         text: $receiptText, focused: $receiptInputFocused, isBusy: processing || locating,
-                        loading: $loadingPhoto, demo: state.demo,
+                        loading: $loadingPhoto,
                         onInput: { recognize($0) }, onError: { failure = $0 })
                 }
-                if let recognition {
-                    if draft.source == .demo && !state.demo {
-                        Message(text: "这是示例数据。点击保存会将这笔账写入本机。", warning: true)
-                    }
-                    if let message = recognition.message {
-                        Message(text: message, symbol: "exclamationmark.circle", warning: true)
-                    }
+                if let message = recognition?.message {
+                    Message(text: message, symbol: "exclamationmark.circle", warning: true)
                 }
                 Group {
                     price
@@ -225,13 +221,10 @@ struct ExpenseForm: View {
                 case .text(let text):
                     value = text
                     origin = external ? .shortcut : .text
-                case .example:
-                    value = Samples.receipt()
-                    origin = .demo
                 case .select: return
                 }
                 try Task.checkCancellation()
-                let key = state.isolated || origin == .demo ? nil : Secret.deepSeek.read()
+                let key = state.isolated ? nil : Secret.deepSeek.read()
                 var result = try await ServiceClient.live.recognize(
                     value, key: key, source: source.promptSource, prompts: state.receiptPrompts)
                 try Task.checkCancellation()
@@ -257,9 +250,7 @@ struct ExpenseForm: View {
                 receiptText = source.promptSource == .text ? value : ""
                 addingRefund = false
                 locationError = nil
-                if !keepPlace && origin != .demo && locations.attach && draft.category.supportsNearbySearch
-                    && abs(draft.time.timeIntervalSinceNow) < 15 * 60 && !draft.product.trimmed.isEmpty
-                {
+                if !keepPlace && draft.shouldAttachLocation(enabled: locations.attach) {
                     locate()
                 }
             } catch {

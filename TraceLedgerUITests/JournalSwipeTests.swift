@@ -190,6 +190,26 @@ final class JournalSwipeTests: XCTestCase {
         assertDay(-7)
     }
 
+    func testWeekSelectionStaysInSyncWhenSwitchingTabs() {
+        app.launch()
+        assertDay(0)
+        app.buttons["足迹"].firstMatch.tap()
+        assertDay(0)
+        app.buttons["账本"].firstMatch.tap()
+        let step = Calendar.current.component(.weekday, from: Date()) == 2 ? 1 : -1
+        weekday(step).tap()
+        assertDay(step)
+        app.buttons["足迹"].firstMatch.tap()
+        assertDay(step)
+        XCTAssertTrue(weekday(step).isSelected)
+        drag(app, from: step == 1 ? 0.15 : 0.85, to: step == 1 ? 0.85 : 0.15, y: 0.34)
+        assertDay(0)
+        app.buttons["账本"].firstMatch.tap()
+        assertDay(0)
+        XCTAssertTrue(weekday(0).isSelected)
+        XCTAssertFalse(weekday(step).isSelected)
+    }
+
     func testMonthBoundaryKeepsTitleAndWeekInSync() {
         app.launch()
         let calendar = Calendar(identifier: .gregorian)

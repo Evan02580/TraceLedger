@@ -4,6 +4,29 @@ import XCTest
 /// Run on a disposable simulator. Only placeholder strings are stored. No service request is needed.
 @MainActor
 final class ServicePanelTests: XCTestCase {
+    func testInvalidInputsAreCheckedWithoutSaving() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let settings = app.buttons["设置"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 6))
+        settings.tap()
+        app.buttons["服务配置"].firstMatch.tap()
+        let fields = app.secureTextFields
+        XCTAssertTrue(fields["DeepSeek 密钥"].waitForExistence(timeout: 5))
+        try XCTSkipUnless(app.staticTexts.matching(identifier: "未启用").count == 2)
+        let failures = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '不能含有空格'"))
+        for (index, name) in ["DeepSeek", "高德地图"].enumerated() {
+            let field = fields[name + " 密钥"]
+            field.tap()
+            field.typeText("bad key")
+            app.buttons["测试 " + name].tap()
+            XCTAssertTrue(failures.element(boundBy: index).waitForExistence(timeout: 4))
+            XCTAssertEqual(app.staticTexts.matching(identifier: "未启用").count, 2)
+        }
+    }
+
     func testBothServicesFitAfterSaveUpdateAndRemoval() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -19,6 +42,7 @@ final class ServicePanelTests: XCTestCase {
         openServices()
         let names = ["DeepSeek", "高德地图"]
         let remove = names.map { app.buttons["移除 " + $0 + " 密钥"].firstMatch }
+        let tests = names.map { app.buttons["测试 " + $0].firstMatch }
         let fields = names.map { app.secureTextFields[$0 + " 密钥"].firstMatch }
         try XCTSkipUnless(
             app.staticTexts.matching(identifier: "未启用").count == 2 && !remove.contains(where: { $0.exists }),
@@ -27,9 +51,11 @@ final class ServicePanelTests: XCTestCase {
             let field = fields[index]
             let save = app.buttons["保存并启用"].firstMatch
             XCTAssertFalse(save.isEnabled)
+            XCTAssertFalse(tests[index].isEnabled)
             field.tap()
             field.typeText("sampleonly")
             XCTAssertTrue(save.isEnabled)
+            XCTAssertTrue(tests[index].isEnabled)
             save.tap()
             XCTAssertTrue(remove[index].waitForExistence(timeout: 4))
         }
@@ -38,6 +64,9 @@ final class ServicePanelTests: XCTestCase {
         for index in names.indices {
             XCTAssertTrue(remove[index].isHittable)
             XCTAssertTrue(fields[index].isHittable)
+            XCTAssertTrue(tests[index].isHittable)
+            XCTAssertTrue(tests[index].isEnabled)
+            XCTAssertLessThanOrEqual(tests[index].frame.maxX, remove[index].frame.minX)
             XCTAssertLessThanOrEqual(
                 abs(
                     fields[index].frame.midY
@@ -59,6 +88,7 @@ final class ServicePanelTests: XCTestCase {
             XCTAssertTrue(button.waitForNonExistence(timeout: 4))
         }
         XCTAssertEqual(app.staticTexts.matching(identifier: "未启用").count, 2)
+        XCTAssertFalse(tests.contains { $0.isEnabled })
     }
 }
 #endif

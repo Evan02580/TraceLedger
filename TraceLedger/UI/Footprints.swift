@@ -131,11 +131,13 @@ private struct VisitDayRows: View {
                         visit: visit, number: timeline.numbers[visit.id],
                         first: visit.id == items.first?.id, last: visit.id == items.last?.id)
                 }
+                if !timeline.pins.isEmpty
+                    && (timeline.pins.count < items.count || items.contains(where: \.candidate))
+                {
+                    Message(text: "地图只标出有坐标的地点。请核对候选商户，仅填写名称的地点会显示在列表中。", symbol: "map")
+                        .padding(.top, 12)
+                }
             }.padding(.vertical, 5)
-            if !timeline.pins.isEmpty && (timeline.pins.count < items.count || items.contains(where: \.candidate)) {
-                Message(text: "地图只标出有坐标的地点。请核对候选商户，仅填写名称的地点会显示在列表中。", symbol: "map")
-                    .padding(.top, 12)
-            }
         }
     }
 }
@@ -154,8 +156,7 @@ private struct VisitMap: View {
                 ForEach(pins) { pin in
                     if let group = groups[pin.point], group.first?.id == pin.id {
                         Annotation(
-                            pin.label, coordinate: locations.mapDatum.coordinate(for: pin.point),
-                            anchor: UnitPoint(x: 0.5 - (offsets[pin.point] ?? 0) / 44, y: 1)
+                            pin.label, coordinate: locations.mapDatum.coordinate(for: pin.point), anchor: .bottom
                         ) {
                             marker(pin, group: group)
                         }.annotationTitles(.hidden)
@@ -254,9 +255,9 @@ private struct PinBadge: View {
         let fill = isBill ? palette.button : palette.visitPin
         ZStack(alignment: .bottom) {
             Path { path in
-                path.move(to: CGPoint(x: 17, y: 21))
-                path.addLine(to: CGPoint(x: 22 - shift, y: 36))
-                path.addLine(to: CGPoint(x: 27, y: 21))
+                path.move(to: CGPoint(x: 17 + shift, y: 21))
+                path.addLine(to: CGPoint(x: 22, y: 36))
+                path.addLine(to: CGPoint(x: 27 + shift, y: 21))
                 path.closeSubpath()
             }.fill(fill).frame(width: 44, height: 36)
             Group {
@@ -272,8 +273,12 @@ private struct PinBadge: View {
             .background(fill, in: Capsule())
             .overlay(Capsule().strokeBorder(.white, lineWidth: 2))
             .padding(.bottom, 8)
+            .offset(x: shift)
         }.shadow(color: .black.opacity(0.22), radius: 3, y: 1)
-            .frame(minWidth: 44, minHeight: 44, alignment: .bottom).contentShape(Rectangle())
+            .frame(minWidth: 44, minHeight: 44, alignment: .bottom)
+            .contentShape(Rectangle().offset(x: shift))
+            // Keep even a wide group label inside the annotation, without moving its tip.
+            .padding(.horizontal, abs(shift))
     }
 }
 

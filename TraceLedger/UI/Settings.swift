@@ -74,7 +74,7 @@ private struct SettingsDetail: View {
                         AutomaticRecordingToggle()
                         SettingsToggle(
                             title: "记账时补充地点", symbol: "location", isOn: $manager.attach,
-                            explanation: "识别账单时，只为过去 15 分钟内的餐饮、超市、娱乐和医疗消费补充地点。")
+                            explanation: "识别账单时，粘贴文字、选择图片和使用快捷指令都可自动定位。仅限 15 分钟内的餐饮、超市、娱乐和医疗消费，地点随账单保存。")
                     }
                 case .records:
                     SettingsGroup {
@@ -373,9 +373,9 @@ extension Secret {
     fileprivate var info: String {
         switch self {
         case .deepSeek:
-            "使用 deepseek-flash 整理账单。启用后会发送账单文字、当前时间和对应提示词，原始图片留在本机。可能产生 API 费用。"
+            "使用 deepseek-flash 整理账单。启用后会发送账单文字、当前时间和对应提示词，原始图片留在本机。测试使用虚构消费和默认提示词。测试和识别都可能产生 API 费用。"
         case .amap:
-            "使用高德 Web 服务密钥。查找地点时会发送转换后的坐标和查询词，例如预设地点或商户名。"
+            "使用高德 Web 服务密钥。查找地点时会发送转换后的坐标和查询词，例如预设地点或商户名。测试使用固定坐标，不会获取当前位置。"
         }
     }
 }
@@ -388,6 +388,8 @@ private struct ServicePanel: View {
     @State private var input = ""
     @State private var configured = false
     @State private var failure: String?
+    @State private var testTask: Task<Void, Never>?
+    @State private var passed = false
     @State private var confirm = false
     @FocusState private var focused: Bool
 
@@ -397,26 +399,15 @@ private struct ServicePanel: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 10))
         VStack(alignment: .leading, spacing: 4) {
-            layout {
-                HStack(spacing: 0) {
-                    Text(kind.title).font(.headline)
-                    SettingsInfo(label: kind.title + " 说明", explanation: kind.info)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    title
+                    Spacer(minLength: 0)
+                    actions
                 }
-                if !type.isAccessibilitySize { Spacer(minLength: 0) }
-                HStack(spacing: 12) {
-                    Text(configured ? "已启用" : "未启用").font(.footnote)
-                        .foregroundStyle(configured ? Ink.positive : Ink.sub)
-                    if configured {
-                        Button("移除", role: .destructive) { confirm = true }
-                            .font(.subheadline).frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("移除 " + kind.title + " 密钥")
-                            .confirmationDialog(
-                                "移除 \(kind.title) 密钥并关闭此服务？", isPresented: $confirm, titleVisibility: .visible
-                            ) {
-                                Button("移除", role: .destructive) { write("") }
-                                Button("取消", role: .cancel) {}
-                            }
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    title
+                    actions
                 }
             }
             layout {
@@ -424,7 +415,7 @@ private struct ServicePanel: View {
                     .accessibilityLabel(kind.title + " 密钥")
                     .font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($focused).submitLabel(.done).onSubmit { save() }
-                    .onChange(of: input) { _, _ in failure = nil }
+                    .onChange(of: input) { _, _ in resetTest() }
                     .frame(minHeight: 44).padding(.horizontal, 12)
                     .background(palette.canvas, in: RoundedRectangle(cornerRadius: 10))
                 Button(action: save) {
@@ -438,10 +429,78 @@ private struct ServicePanel: View {
                     .opacity(state.isolated || input.trimmed.isEmpty ? 0.55 : 1)
             }
             .disabled(state.isolated)
+            if passed {
+                Message(text: input.isEmpty ? "测试通过，服务可用。" : "测试通过，新密钥尚未保存。", symbol: "checkmark.circle")
+                    .padding(.top, 4)
+            }
             if let failure { Message(text: failure, warning: true).padding(.top, 4) }
         }
         .padding(.top, 4).padding(.bottom, 14)
         .onAppear { configured = !state.isolated && kind.read() != nil }
+        .onDisappear { resetTest() }
+    }
+
+    private var title: some View {
+        HStack(spacing: 0) {
+            Text(kind.title).font(.headline)
+            SettingsInfo(label: kind.title + " 说明", explanation: kind.info)
+        }
+    }
+
+    private var actions: some View {
+        let canTest = !state.isolated && testTask == nil && (configured || !input.trimmed.isEmpty)
+        return HStack(spacing: 8) {
+            Text(configured ? "已启用" : "未启用").font(.footnote)
+                .foregroundStyle(configured ? Ink.positive : Ink.sub)
+            Button(action: test) {
+                Text("测试").foregroundStyle(canTest ? palette.accent : Ink.sub.opacity(0.55))
+                    .opacity(testTask == nil ? 1 : 0)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    .overlay { if testTask != nil { ProgressView().controlSize(.small) } }
+            }
+            .font(.subheadline).tint(palette.accent)
+            .accessibilityLabel("测试 " + kind.title)
+            .accessibilityValue(testTask == nil ? "" : "测试中")
+            .accessibilityHint(input.isEmpty ? "使用已保存的密钥" : "使用输入的密钥，不会保存")
+            .disabled(!canTest)
+            if configured {
+                Button("移除", role: .destructive) { confirm = true }
+                    .font(.subheadline).foregroundStyle(Ink.red).frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("移除 " + kind.title + " 密钥")
+                    .confirmationDialog(
+                        "移除 \(kind.title) 密钥并关闭此服务？", isPresented: $confirm, titleVisibility: .visible
+                    ) {
+                        Button("移除", role: .destructive) { write("") }
+                        Button("取消", role: .cancel) {}
+                    }
+            }
+        }
+    }
+
+    private func resetTest() {
+        testTask?.cancel()
+        testTask = nil
+        passed = false
+        failure = nil
+    }
+
+    private func test() {
+        guard !state.isolated, testTask == nil else { return }
+        resetTest()
+        focused = false
+        guard let key = input.isEmpty ? kind.read() : input else {
+            failure = "无法读取密钥，请解锁设备或重新输入。"
+            return
+        }
+        testTask = Task {
+            defer { if !Task.isCancelled { testTask = nil } }
+            do {
+                try await ServiceClient.live.test(kind, key: key)
+                if !Task.isCancelled { passed = true }
+            } catch {
+                if !Task.isCancelled { failure = "测试失败。" + error.localizedDescription }
+            }
+        }
     }
 
     private func save() {
@@ -454,12 +513,12 @@ private struct ServicePanel: View {
 
     private func write(_ value: String) {
         guard !state.isolated else { return }
+        resetTest()
         do {
             try kind.replace(with: value)
             focused = false
             configured = kind.read() != nil
             input = ""
-            failure = nil
         } catch { failure = "无法更新钥匙串，请解锁设备后重试。" }
     }
 }

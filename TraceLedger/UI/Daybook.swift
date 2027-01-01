@@ -101,7 +101,7 @@ private struct BillDayRows: View {
                             Button("导入已有记录") { state.open(.transfer) }
                                 .frame(minHeight: 44).accessibilityHint("导入账单和位置")
                         }
-                        Button("试用示例账单") { state.open(.capture(.example)) }.frame(minHeight: 44)
+                        Button("立刻记一笔") { state.open(.manual) }.frame(minHeight: 44)
                     }
                 }
             }.font(.subheadline).foregroundStyle(palette.accent)

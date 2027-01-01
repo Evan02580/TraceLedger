@@ -190,6 +190,9 @@ final class AppearanceUITests: XCTestCase {
             let key = app.secureTextFields[title + " 密钥"].firstMatch
             XCTAssertTrue(key.waitForExistence(timeout: 4))
             XCTAssertFalse(key.isEnabled)
+            let test = app.buttons["测试 " + title].firstMatch
+            XCTAssertTrue(test.exists)
+            XCTAssertFalse(test.isEnabled)
             XCTAssertLessThanOrEqual(key.frame.maxY, app.frame.maxY)
             XCTAssertTrue(app.buttons[title + " 说明"].firstMatch.isHittable)
             XCTAssertFalse(

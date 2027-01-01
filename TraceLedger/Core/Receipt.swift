@@ -7,6 +7,14 @@ struct Recognition {
     var skipModel: Bool = false
 }
 
+extension Draft {
+    // Foreground text/photo recognition and background shortcuts share the same opt-in and freshness rules.
+    func shouldAttachLocation(enabled: Bool, now: Date = .now) -> Bool {
+        enabled && place == nil && category.supportsNearbySearch && !product.trimmed.isEmpty
+            && abs(time.timeIntervalSince(now)) < 15 * 60
+    }
+}
+
 enum Receipt {
     /// Running a capture by tapping its tile can capture the Shortcuts library itself.
     static func isShortcutLibrary(_ text: String) -> Bool {

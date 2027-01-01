@@ -119,32 +119,9 @@ struct ServiceClient {
         guard !Receipt.isShortcutLibrary(text) else { throw LedgerError.shortcutScreen }
         var fallback = Receipt.local(text, now: now, source: source)
         guard !fallback.skipModel, let key, !key.trimmed.isEmpty else { return fallback }
-        var request = URLRequest(url: URL(string: "https://api.deepseek.com/chat/completions")!)
-        request.httpMethod = "POST"
-        request.timeoutInterval = timeout
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try Self.recognitionBody(text, source: source, prompts: prompts, now: now)
-        struct Envelope: Decodable {
-            struct Choice: Decodable {
-                struct Message: Decodable { var content: String }
-                var message: Message
-            }
-            var choices: [Choice]
-        }
         do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw LedgerError.network }
-            switch http.statusCode {
-            case 200...299: break
-            case 401, 403: throw LedgerError.model("DeepSeek 密钥无效，请在设置中检查。")
-            case 402: throw LedgerError.model("DeepSeek 额度不足。")
-            case 429: throw LedgerError.model("DeepSeek 请求过于频繁。")
-            default: throw LedgerError.network
-            }
-            let content = try JSONDecoder().decode(Envelope.self, from: data).choices.first?.message.content ?? ""
-            try Task.checkCancellation()
-            var draft = try Receipt.modelLine(content, now: now, textInput: source == .text ? text : nil)
+            var draft = try await modelDraft(
+                text, key: key, source: source, prompts: prompts, now: now, timeout: timeout)
             if !fallback.draft.refund.isEmpty
                 && (draft.cents == fallback.draft.cents || draft.cents == Money.cents(fallback.draft.amount))
             {
@@ -164,6 +141,72 @@ struct ServiceClient {
             }
             fallback.message = reason + "已改用本机识别，请核对后保存。"
             return fallback
+        }
+    }
+
+    private func modelDraft(
+        _ text: String, key: String, source: ReceiptPromptSource, prompts: ReceiptPrompts, now: Date,
+        timeout: TimeInterval
+    ) async throws -> Draft {
+        var request = URLRequest(url: URL(string: "https://api.deepseek.com/chat/completions")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try Self.recognitionBody(text, source: source, prompts: prompts, now: now)
+        struct Envelope: Decodable {
+            struct Choice: Decodable {
+                struct Message: Decodable { var content: String }
+                var message: Message
+            }
+            var choices: [Choice]
+        }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw LedgerError.network }
+        switch http.statusCode {
+        case 200...299: break
+        case 401, 403: throw LedgerError.model("DeepSeek 密钥无效，请检查后重试。")
+        case 402: throw LedgerError.model("DeepSeek 额度不足。")
+        case 429: throw LedgerError.model("DeepSeek 请求过于频繁。")
+        default: throw LedgerError.network
+        }
+        let content = try JSONDecoder().decode(Envelope.self, from: data).choices.first?.message.content ?? ""
+        try Task.checkCancellation()
+        return try Receipt.modelLine(content, now: now, textInput: source == .text ? text : nil)
+    }
+
+    // A successful local fallback cannot verify the key. Use only synthetic data and the default prompt.
+    func test(_ service: Secret, key input: String) async throws {
+        let key = input.trimmed
+        guard !key.isEmpty, !key.contains(where: \.isWhitespace) else {
+            throw LedgerError.model("请输入完整密钥，不能含有空格。")
+        }
+        do {
+            switch service {
+            case .deepSeek:
+                let draft = try await modelDraft(
+                    "午餐花了 12 元", key: key, source: .text, prompts: .init(), now: .now, timeout: 15)
+                guard draft.cents == 1200 else { throw LedgerError.unrecognized }
+            case .amap:
+                let query = NearbyQuery(
+                    center: Point(lng: 116.397428, lat: 39.90923), keyword: nil, radius: 200, limit: 1)
+                let result = try await lookup(query, key: key)
+                guard result.status == "1", result.pois != nil else {
+                    throw LedgerError.model("高德地点查询失败，请检查 Web 服务权限及配额。")
+                }
+            }
+        } catch LedgerError.unrecognized {
+            throw LedgerError.model("DeepSeek 未能正确识别测试金额，请重试。")
+        } catch is DecodingError {
+            throw LedgerError.model("服务返回了无效数据，请稍后重试。")
+        } catch let error as URLError where error.code == .timedOut {
+            throw LedgerError.model("服务请求超时，请稍后重试。")
+        } catch let error as LedgerError {
+            throw error
+        } catch {
+            // URL errors may include the map key in the query string.
+            try Task.checkCancellation()
+            throw LedgerError.network
         }
     }
 

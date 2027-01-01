@@ -9,7 +9,6 @@ struct ReceiptInputBar: View {
     var focused: FocusState<Bool>.Binding
     let isBusy: Bool
     @Binding var loading: Bool
-    let demo: Bool
     let onInput: (ReceiptInput) -> Void
     let onError: (String) -> Void
 
@@ -115,15 +114,6 @@ struct ReceiptInputBar: View {
                 Label("拍照", systemImage: "camera")
             }
             .accessibilityIdentifier("takeReceiptPhoto")
-            if demo {
-                Button {
-                    focused.wrappedValue = false
-                    onInput(.example)
-                } label: {
-                    Label("试用示例账单", systemImage: "doc.text")
-                }
-                .accessibilityIdentifier("sampleReceipt")
-            }
         } label: {
             Image(systemName: "photo").font(.title3.weight(.medium))
                 .foregroundStyle(palette.accent).frame(width: 48, height: 48).contentShape(Rectangle())

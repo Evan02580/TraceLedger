@@ -58,10 +58,57 @@ final class ReceiptInputTests: XCTestCase {
         XCTAssertEqual(app.textFields["amount"].firstMatch.value as? String, "28.50")
     }
 
+    private func tap(_ id: String, line: UInt = #line) {
+        let button = app.buttons[id].firstMatch
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5), id, line: line)
+        button.tap()
+    }
+
+    private func enableLocation() {
+        tap("取消")
+        XCTAssertTrue(app.navigationBars["记一笔"].waitForNonExistence(timeout: 4))
+        tap("设置")
+        tap("快捷指令配置")
+        let toggle = app.switches["记账时补充地点"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+    }
+
+    func testRecognizedTextAttachesOnlyWhenSaved() {
+        enableLocation()
+        for save in [false, true] {
+            tap("账本")
+            tap("manual")
+            let input = app.textFields["receiptInput"].firstMatch
+            XCTAssertTrue(input.waitForExistence(timeout: 5))
+            input.tap()
+            input.typeText("Coffee 26.50")
+            tap("recognizeText")
+            let place = app.textFields.matching(NSPredicate(format: "value == '成都道店'")).firstMatch
+            XCTAssertTrue(place.waitForExistence(timeout: 5))
+            if save {
+                tap("save")
+            } else {
+                tap("取消")
+                tap("放弃修改")
+            }
+            tap("足迹")
+            XCTAssertTrue(app.staticTexts[save ? "8 条记录" : "7 条记录"].firstMatch.waitForExistence(timeout: 5))
+        }
+        let visit = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS '成都道店' AND label CONTAINS 'Coffee'")
+        ).firstMatch
+        if !visit.exists { app.swipeUp() }
+        XCTAssertTrue(visit.waitForExistence(timeout: 5))
+    }
+
     #if VERIFY_RECEIPT_PHOTO
-    /// A disposable simulator with the synthetic 青山咖啡 receipt as the newest photo.
+    /// A disposable simulator with a synthetic 青山咖啡 receipt from the last 15 minutes.
     func testPhotoLibraryToEditableBill() {
-        app.buttons["receiptPhoto"].firstMatch.tap()
+        enableLocation()
+        tap("账本")
+        tap("manual")
+        tap("receiptPhoto")
         let choose = app.buttons["从相册选择"].firstMatch
         XCTAssertTrue(choose.waitForExistence(timeout: 4))
         choose.tap()
@@ -73,6 +120,8 @@ final class ReceiptInputTests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 10))
         XCTAssertEqual(app.textFields["product"].firstMatch.value as? String, "青山咖啡")
         XCTAssertTrue(app.buttons["餐饮"].firstMatch.isSelected)
+        let place = app.textFields.matching(NSPredicate(format: "value == '成都道店'")).firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 5))
         screenshot("相册账单回填")
         app.buttons["查看识别原文"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["识别原文"].firstMatch.waitForExistence(timeout: 5))

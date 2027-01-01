@@ -64,7 +64,6 @@ enum ReceiptInput {
     case select
     case image(Data)
     case text(String)
-    case example
 
     var promptSource: ReceiptPromptSource {
         if case .text = self { return .text }
@@ -167,7 +166,6 @@ final class AppState {
                     tab = .settings
                     settingsPage = .shortcuts
                 }
-                if flags.contains("-capture") { open(.capture(.example)) }
                 if flags.contains("-automatic") {
                     tab = .places
                     open(.sampling)
@@ -288,6 +286,7 @@ final class AppState {
     }
 }
 
+#if DEBUG
 enum Samples {
     static let sampleTime = Date().addingTimeInterval(-5 * 60)
     static func receipt() -> String {
@@ -302,7 +301,6 @@ enum Samples {
         """
     }
 
-    #if DEBUG
     @MainActor static func seed(in context: ModelContext) throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
@@ -357,5 +355,5 @@ enum Samples {
             }
         }
     }
-    #endif
 }
+#endif

@@ -144,7 +144,7 @@ private struct WeekStrip: View {
     @Environment(AppState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Query private var bills: [Bill]
-    @State private var tappedFrom: Int?
+    @State private var tap: (from: Int, id: UUID)?
     let dates: [Date]
     let selected: Int?
     let slide: JournalSlide
@@ -163,7 +163,7 @@ private struct WeekStrip: View {
         guard let selected else { return nil }
         let step = slide.dayStep
         guard step != 0, state.journalWeekOffset == 0 else {
-            return WeekDrop(from: tappedFrom ?? selected, to: selected, column: column)
+            return WeekDrop(from: tap?.from ?? selected, to: selected, column: column)
         }
         let start = incoming ? selected - step : selected
         return WeekDrop(from: start, to: start + step, column: column, slide: slide)
@@ -178,7 +178,7 @@ private struct WeekStrip: View {
                     date: date, selected: index == selected, showWeekday: true,
                     cents: amounts[date], drop: drop(in: index)
                 ) {
-                    tappedFrom = selected
+                    if let selected, selected != index { tap = (selected, UUID()) }
                     state.day = date
                 }
                 .accessibilityIdentifier("journalWeek-" + date.label("yyyy-MM-dd"))
@@ -186,7 +186,9 @@ private struct WeekStrip: View {
                 .accessibilityAction(named: "下一周") { state.journalWeekOffset += 1 }
             }
         }
-        .animation(reduce ? nil : .smooth(duration: 0.34), value: selected)
+        // The tabs share a selection. Only a tap on this strip should start its own animation.
+        .animation(reduce ? nil : .smooth(duration: 0.34), value: tap?.id)
+        .transaction(value: selected) { $0.animation = nil }
     }
 }
 

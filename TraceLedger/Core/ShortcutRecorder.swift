@@ -52,7 +52,7 @@ enum ShortcutRecorder {
             switch input {
             case .image(let image): text = try await TextReader.recognize(image: image)
             case .text(let value): text = value
-            case .example, .select: throw LedgerError.unrecognized
+            case .select: throw LedgerError.unrecognized
             }
             result = try await service.recognize(
                 text, key: key, source: input.promptSource, prompts: prompts, now: now, timeout: 9)
@@ -67,8 +67,8 @@ enum ShortcutRecorder {
             }
         }
         result.draft.source = .shortcut
-        if reason == nil, let locations, locations.attach, locations.authorized,
-            result.draft.category.supportsNearbySearch, abs(result.draft.time.timeIntervalSince(now)) < 900
+        if reason == nil, let locations, locations.authorized,
+            result.draft.shouldAttachLocation(enabled: locations.attach, now: now)
         {
             // Never request authorization or depend on GPS for a background payment.
             result.draft.place = await locations.shortcutPlace(for: result.draft)

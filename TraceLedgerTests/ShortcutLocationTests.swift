@@ -8,6 +8,56 @@ import XCTest
 
 @MainActor
 final class ShortcutLocationTests: XCTestCase {
+    func testSameFixKeepsIdenticalCoordinatesAndPinsAcrossRecordingPaths() async throws {
+        let box = try Ledger.container(memory: true)
+        let context = box.mainContext
+        let locations = Locations(context: context, demo: false, storage: nil)
+        locations.preferred = "晨光图书馆"
+        let now = Date()
+        let point = Point(lng: 117.12000012, lat: 39.12000034)
+        let fix = CLLocation(
+            coordinate: point.coordinate, altitude: 0, horizontalAccuracy: 12,
+            verticalAccuracy: 0, timestamp: now)
+        let lookup: PlaceMatcher.Lookup = { query in
+            XCTAssertEqual(query.center, point.forAMap)
+            // The system placemark matches a preset. AMap only has a different nearby POI.
+            let data = Data(
+                #"{"status":"1","pois":[{"name":"湖畔咖啡","location":"117.127,39.122","distance":"105"}]}"#.utf8)
+            return try JSONDecoder().decode(MapResponse.self, from: data)
+        }
+        let initial = Place(fix: fix, at: now, name: "")
+        let manual = try await locations.resolve(fix, bill: nil, using: lookup, shortcutTime: now)
+        XCTAssertEqual(initial.device, manual.device)
+        try await locations.recordShortcut(fix, name: "晨光图书馆", at: now, using: lookup)
+        try Ledger.addVisit(manual, source: .manual, in: context)
+        var draft = Draft(product: "咖啡", category: .food, amount: "18", time: now, source: .shortcut)
+        draft.place = try await locations.resolve(fix, bill: draft, using: lookup)
+        try Ledger.save(draft, in: context)
+
+        let reader = ModelContext(box)
+        let rows = try reader.fetch(FetchDescriptor<Visit>())
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.first { $0.origin == Source.shortcut.rawValue }?.title, "晨光图书馆")
+        XCTAssertEqual(rows.first { $0.origin == Source.manual.rawValue }?.title, "湖畔咖啡")
+        XCTAssertTrue(rows.contains { $0.bill != nil && $0.candidate })
+        for row in rows {
+            XCTAssertEqual(row.place.device, point)
+            XCTAssertEqual(row.place.amap, point.forAMap)
+            XCTAssertEqual(row.accuracy, 12)
+        }
+        let pins = VisitTimeline(rows).pins
+        XCTAssertEqual(pins.count, 3)
+        XCTAssertEqual(Set(pins.map(\.point)), [point])
+        for datum in [MapDatum.wgs84, .gcj02] {
+            let expected = datum == .gcj02 ? point.forAMap : point
+            for pin in pins {
+                let coordinate = datum.coordinate(for: pin.point)
+                XCTAssertEqual(coordinate.longitude, expected.lng)
+                XCTAssertEqual(coordinate.latitude, expected.lat)
+            }
+        }
+    }
+
     func testFifteenHourlyFixesReuseFirstNameAndKeepOnlyEndpoints() async throws {
         let box = try Ledger.container(memory: true)
         let context = box.mainContext

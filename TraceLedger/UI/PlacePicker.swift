@@ -330,12 +330,9 @@ struct PlacePicker: View {
             do {
                 let fix = try await locations.current()
                 try Task.checkCancellation()
-                let point = Point(lng: fix.coordinate.longitude, lat: fix.coordinate.latitude)
-                guard point.valid else { throw LedgerError.timedOut }
                 let typed = selection?.device == nil ? selection?.name ?? "" : ""
-                let place = Place(
-                    name: typed, observedAt: selectionTime, device: point,
-                    accuracy: fix.horizontalAccuracy > 0 ? fix.horizontalAccuracy : nil)
+                let place = Place(fix: fix, at: selectionTime, name: typed)
+                guard let point = place.device, point.valid else { throw LedgerError.timedOut }
                 selection = place
                 // Only sample the map when explicitly locating. Keep both plausible
                 // positions visible briefly so the annotation can provide a fresh fix.

@@ -23,19 +23,22 @@ final class JournalUITests: XCTestCase {
         element.tap()
     }
 
-    func testExampleSaveRepeatEditDelete() {
+    func testRecognizedBillSaveRepeatEditDelete() {
         app.launch()
-        tap(button("manual"))
-        tap(button("receiptPhoto"))
-        tap(button("试用示例账单"))
-        XCTAssertTrue(app.textFields["amount"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.textFields["amount"].value as? String, "27.80")
-        tap(button("save"))
-        XCTAssertTrue(button("manual").waitForExistence(timeout: 4))
-        tap(button("manual"))
-        tap(button("receiptPhoto"))
-        tap(button("试用示例账单"))
-        tap(button("save"))
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy/MM/dd HH:mm"
+        let text = formatter.string(from: .now) + "|餐饮|27.80|Oak Coffee"
+        for _ in 0..<2 {
+            tap(button("manual"))
+            let input = app.textFields["receiptInput"]
+            tap(input)
+            input.typeText(text)
+            tap(button("recognizeText"))
+            let amount = app.textFields.matching(NSPredicate(format: "identifier == 'amount' AND value == '27.80'"))
+            XCTAssertTrue(amount.firstMatch.waitForExistence(timeout: 5))
+            tap(button("save"))
+        }
         tap(button("返回核对"))
         tap(button("取消"))
         tap(button("放弃修改"))
@@ -43,7 +46,7 @@ final class JournalUITests: XCTestCase {
         let search = app.textFields["搜索账单"]
         tap(search)
         search.typeText("27.80")
-        let result = app.buttons.containing(NSPredicate(format: "label CONTAINS '山野面包房'")).firstMatch
+        let result = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Oak Coffee'")).firstMatch
         tap(result)
         tap(button("超市"))
         tap(button("save"))
@@ -112,8 +115,34 @@ final class JournalUITests: XCTestCase {
         tap(button("导入已有记录"))
         XCTAssertTrue(button("选择文件").waitForExistence(timeout: 5))
         tap(button("取消"))
-        XCTAssertTrue(button("试用示例账单").waitForExistence(timeout: 5))
+        tap(button("立刻记一笔"))
+        XCTAssertTrue(app.navigationBars["记一笔"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["receiptInput"].exists)
+        XCTAssertTrue(button("receiptPhoto").exists)
+        XCTAssertTrue(button("pickBillLocation").exists)
+        tap(button("取消"))
+        XCTAssertTrue(app.navigationBars["记一笔"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(button("立刻记一笔").waitForExistence(timeout: 5))
         XCTAssertTrue(button("账本").isSelected)
+    }
+
+    func testLocationHintFollowsLastVisit() {
+        app.launch()
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS '盒马鲜生'")).firstMatch
+        tap(first)
+        tap(button("清除地点"))
+        let name = app.textFields["消费地点"]
+        tap(name)
+        name.typeText("Market")
+        tap(button("save"))
+        tap(button("足迹"))
+        XCTAssertTrue(app.staticTexts["7 条记录"].waitForExistence(timeout: 5))
+        app.swipeUp()
+        let hint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '地图只标出'")).firstMatch
+        let last = app.buttons.matching(NSPredicate(format: "label CONTAINS '早点铺'")).firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        XCTAssertTrue(last.exists)
+        XCTAssertGreaterThan(hint.frame.minY, last.frame.maxY)
     }
 
     func testBulkCleanupPreviewCancelAndConfirm() {

@@ -18,12 +18,15 @@ final class ContinuousTests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label CONTAINS %@", merchant)).firstMatch
         }
         tap("manual")
-        tap("receiptPhoto")
-        tap("试用示例账单")
-        XCTAssertTrue(app.textFields["amount"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.textFields["amount"].value as? String, "27.80")
+        let receipt = app.textFields["receiptInput"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 5))
+        receipt.tap()
+        receipt.typeText("Oak Coffee 27.80")
+        tap("recognizeText")
+        let amount = app.textFields.matching(NSPredicate(format: "identifier == 'amount' AND value == '27.80'"))
+        XCTAssertTrue(amount.firstMatch.waitForExistence(timeout: 5))
         tap("save")
-        XCTAssertTrue(item("山野面包房").waitForExistence(timeout: 5))
+        XCTAssertTrue(item("Oak Coffee").waitForExistence(timeout: 5))
         tap("足迹")
         tap("mark")
         tap("confirmPlace")
@@ -59,7 +62,7 @@ final class ContinuousTests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 4))
         search.tap()
         search.typeText("27.80")
-        XCTAssertTrue(item("山野面包房").waitForExistence(timeout: 4))
+        XCTAssertTrue(item("Oak Coffee").waitForExistence(timeout: 4))
         XCTAssertTrue(item("山野 & 面包房").waitForExistence(timeout: 4))
         XCTAssertEqual(app.state, .runningForeground)
     }

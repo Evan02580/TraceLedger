@@ -1,4 +1,5 @@
 import AppIntents
+import CoreLocation
 import SwiftData
 import UIKit
 import XCTest
@@ -42,6 +43,57 @@ final class ReceiptTests: XCTestCase {
         }
     }
 
+    @MainActor func testTextAndPhotoKeepFixUntilSaveEvenWithoutMerchantMatch() async throws {
+        let box = try Ledger.container(memory: true)
+        let context = box.mainContext
+        let locations = Locations(context: context, demo: false, storage: nil)
+        let fix = CLLocation(latitude: 39.12, longitude: 117.12)
+        let now = fix.timestamp
+        let text = "商户名称：星巴克\n实付金额：¥31.00"
+        let ocr = try await TextReader.recognize(image: receiptImage(text))
+        for (source, input) in [(ReceiptPromptSource.text, text), (.image, ocr)] {
+            var draft = try await ServiceClient.live.recognize(input, key: nil, source: source, now: now).draft
+            XCTAssertEqual(draft.source, source == .text ? .text : .screenshot)
+            XCTAssertTrue(draft.shouldAttachLocation(enabled: true, now: now))
+            let count = try context.fetchCount(FetchDescriptor<Visit>())
+            draft.place = try await locations.resolve(fix, bill: draft) { query in
+                XCTAssertEqual(query.keyword, "星巴克")
+                if source == .text { throw LedgerError.network }
+                return MapResponse(status: "1", pois: [])
+            }
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<Visit>()), count)
+            XCTAssertFalse(draft.shouldAttachLocation(enabled: true, now: now))
+            let bill = try Ledger.save(draft, in: context)
+            let visit = try XCTUnwrap(bill.visit)
+            XCTAssertEqual(visit.place.device, Point(lng: 117.12, lat: 39.12))
+            XCTAssertEqual(visit.observedAt, now)
+            XCTAssertFalse(visit.candidate)
+            XCTAssertEqual(visit.origin, Source.expense.rawValue)
+            XCTAssertEqual(try context.fetchCount(FetchDescriptor<Visit>()), count + 1)
+        }
+    }
+
+    @MainActor func testReceiptLocationRespectsOptInTimeCategoryAndCancellation() async throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        let fix = CLLocation(latitude: 39.12, longitude: 117.12)
+        let now = fix.timestamp
+        var draft = Receipt.local("Coffee 28", now: now, source: .text).draft
+        XCTAssertFalse(draft.shouldAttachLocation(enabled: locations.attach, now: now))
+        locations.attach = true
+        XCTAssertTrue(draft.shouldAttachLocation(enabled: locations.attach, now: now))
+        XCTAssertFalse(draft.shouldAttachLocation(enabled: true, now: now.addingTimeInterval(900)))
+        do {
+            _ = try await locations.resolve(fix, bill: draft) { _ in throw CancellationError() }
+            XCTFail("取消定位后不应再返回坐标")
+        } catch is CancellationError {}
+        draft.category = .online
+        XCTAssertFalse(draft.shouldAttachLocation(enabled: true, now: now))
+        draft.category = .food
+        draft.product = " "
+        XCTAssertFalse(draft.shouldAttachLocation(enabled: true, now: now))
+    }
+
     @MainActor func testEditAndDeleteInLocalStore() throws {
         let container = try Ledger.container(memory: true)
         let context = container.mainContext
@@ -82,6 +134,18 @@ final class ReceiptTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Bill>()), 1)
     }
 
+    @MainActor private func receiptImage(_ text: String) -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 520, height: 700)).pngData { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 520, height: 700))
+            for (index, line) in text.components(separatedBy: .newlines).enumerated() {
+                line.draw(
+                    at: CGPoint(x: 26, y: 80 + index * 76),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black])
+            }
+        }
+    }
+
     @MainActor func testImageAndTextIntentsAndVision() async throws {
         let state = AppState.shared
         defer { state.modal = nil }
@@ -93,15 +157,7 @@ final class ReceiptTests: XCTestCase {
         XCTAssertEqual(pending, text)
         XCTAssertThrowsError(try state.importReceipt(.text("重复")))
         state.modal = nil
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 520, height: 700)).pngData { ctx in
-            UIColor.white.setFill()
-            ctx.fill(CGRect(x: 0, y: 0, width: 520, height: 700))
-            for (index, line) in text.components(separatedBy: .newlines).enumerated() {
-                line.draw(
-                    at: CGPoint(x: 26, y: 80 + index * 76),
-                    withAttributes: [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: UIColor.black])
-            }
-        }
+        let image = receiptImage(text)
         let imageIntent = ScreenshotIntent()
         imageIntent.image = IntentFile(data: image, filename: "demo.png", type: .png)
         _ = try await imageIntent.perform()

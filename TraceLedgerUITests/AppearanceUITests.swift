@@ -4,11 +4,12 @@ import XCTest
 
 @MainActor
 final class AppearanceUITests: XCTestCase {
-    private func launchSettings() -> XCUIApplication {
+    private func launchSettings(_ page: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-settings", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
+        if let page { openPage(page, in: app) }
         return app
     }
 
@@ -19,8 +20,111 @@ final class AppearanceUITests: XCTestCase {
         add(shot)
     }
 
-    func testInfoPopoversLeaveSwitchesUnchanged() throws {
+    private func openPage(_ page: String, in app: XCUIApplication) {
+        let button = app.buttons[page].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
+        XCTAssertTrue(app.navigationBars[page].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testSettingsSectionsAndVersionFooter() {
         let app = launchSettings()
+        let sections: [(String, [XCUIElement])] = [
+            (
+                "服务配置",
+                [
+                    app.secureTextFields["DeepSeek 密钥"].firstMatch,
+                    app.buttons["自定义提示词"].firstMatch,
+                    app.secureTextFields["高德地图 密钥"].firstMatch,
+                    app.buttons["优先匹配的地点"].firstMatch,
+                ]
+            ),
+            (
+                "外观",
+                [
+                    app.buttons["账本封面"].firstMatch,
+                    app.buttons["蓝色"].firstMatch,
+                    app.switches["深色模式"].firstMatch,
+                ]
+            ),
+            (
+                "快捷指令配置",
+                [
+                    app.buttons["一键导入截屏记账"].firstMatch,
+                    app.buttons["导入记录位置"].firstMatch,
+                    app.switches["自动记账"].firstMatch,
+                    app.switches["记账时补充地点"].firstMatch,
+                ]
+            ),
+            (
+                "数据与记录",
+                [
+                    app.buttons["导入账单和位置"].firstMatch,
+                    app.buttons["导出账单和位置"].firstMatch,
+                    app.buttons["批量删除记录"].firstMatch,
+                ]
+            ),
+        ]
+        let version = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+[.][0-9]+[.][0-9]+'"))
+            .firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["示例账本会在重启后重置。"].exists)
+        XCTAssertFalse(
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '截图在本机识别'")).firstMatch.exists)
+        var previousY = CGFloat.zero
+        for (title, rows) in sections {
+            let entry = app.buttons[title].firstMatch
+            XCTAssertTrue(entry.isHittable)
+            XCTAssertGreaterThan(entry.frame.minY, previousY)
+            previousY = entry.frame.midY
+            for row in rows { XCTAssertFalse(row.exists) }
+        }
+        XCTAssertGreaterThan(version.frame.minY, previousY)
+        let rowSpacing = app.buttons["外观"].frame.midY - app.buttons["服务配置"].frame.midY
+        attachScreen("设置首页")
+
+        for (title, rows) in sections {
+            openPage(title, in: app)
+            for row in rows { XCTAssertTrue(row.exists) }
+            XCTAssertFalse(version.exists)
+            if title == "数据与记录" {
+                XCTAssertEqual(rowSpacing, rows[1].frame.midY - rows[0].frame.midY, accuracy: 1)
+            }
+            attachScreen(title)
+            app.navigationBars.firstMatch.buttons.firstMatch.tap()
+            XCTAssertTrue(version.waitForExistence(timeout: 4))
+        }
+    }
+
+    func testThemeSelectionSurvivesAppearanceAndTabChanges() {
+        let app = launchSettings("外观")
+        let themes = ["蓝色", "绿色", "黄色", "粉色", "灰色"].map { app.buttons[$0].firstMatch }
+        XCTAssertTrue(themes[0].waitForExistence(timeout: 5))
+        XCTAssertTrue(themes[0].isSelected)
+        for (index, theme) in themes.enumerated().dropFirst() {
+            XCTAssertTrue(theme.isHittable)
+            theme.tap()
+            XCTAssertTrue(theme.wait(for: \.isSelected, toEqual: true, timeout: 3))
+            XCTAssertFalse(themes[index - 1].isSelected)
+        }
+        let toggle = app.switches["深色模式"].firstMatch
+        toggle.tap()
+        XCTAssertTrue(themes[4].isSelected)
+        themes[2].tap()
+        XCTAssertTrue(themes[2].isSelected)
+        attachScreen("黄色主题")
+        app.buttons["账本"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["manual"].firstMatch.waitForExistence(timeout: 5))
+        attachScreen("黄色主题账本")
+        app.buttons["设置"].firstMatch.tap()
+        XCTAssertTrue(themes[2].wait(for: \.isSelected, toEqual: true, timeout: 3))
+        themes[0].tap()
+        XCTAssertTrue(themes[0].isSelected)
+        XCTAssertFalse(themes[2].isSelected)
+    }
+
+    func testInfoPopoversLeaveSwitchesUnchanged() throws {
+        let app = launchSettings("快捷指令配置")
         for (title, prefix) in [
             ("自动记账", "快捷指令在后台记账"),
             ("记账时补充地点", "识别账单时"),
@@ -45,8 +149,8 @@ final class AppearanceUITests: XCTestCase {
     }
 
     func testAmountPrivacyFromLedgerOnly() {
-        let app = launchSettings()
-        XCTAssertTrue(app.switches["自动记账"].firstMatch.waitForExistence(timeout: 5))
+        let app = launchSettings("外观")
+        XCTAssertTrue(app.switches["深色模式"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["隐藏金额"].firstMatch.exists)
         XCTAssertFalse(app.switches["隐藏账本和统计中的金额"].firstMatch.exists)
         XCTAssertFalse(app.buttons["隐藏金额说明"].firstMatch.exists)
@@ -80,23 +184,21 @@ final class AppearanceUITests: XCTestCase {
     }
 
     func testServiceHelpAndSecureFields() {
-        let app = launchSettings()
-        let services = app.buttons["识别与地图服务"].firstMatch
-        XCTAssertTrue(services.waitForExistence(timeout: 5))
-        services.tap()
-        XCTAssertTrue(app.navigationBars["识别与地图服务"].firstMatch.waitForExistence(timeout: 5))
+        let app = launchSettings("服务配置")
         let entries = [("DeepSeek", "deepseek-flash"), ("高德地图", "Web 服务密钥")]
         for (title, detail) in entries {
             let key = app.secureTextFields[title + " 密钥"].firstMatch
-            XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 4))
-            XCTAssertTrue(key.exists)
+            XCTAssertTrue(key.waitForExistence(timeout: 4))
             XCTAssertFalse(key.isEnabled)
             XCTAssertLessThanOrEqual(key.frame.maxY, app.frame.maxY)
             XCTAssertTrue(app.buttons[title + " 说明"].firstMatch.isHittable)
             XCTAssertFalse(
                 app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", detail)).firstMatch.exists)
         }
-        attachScreen("识别与地图服务")
+        let prompt = app.buttons["自定义提示词"].firstMatch
+        XCTAssertLessThan(app.secureTextFields["DeepSeek 密钥"].frame.maxY, prompt.frame.midY)
+        XCTAssertLessThan(prompt.frame.midY, app.secureTextFields["高德地图 密钥"].frame.minY)
+        XCTAssertLessThan(app.secureTextFields["高德地图 密钥"].frame.maxY, app.buttons["优先匹配的地点"].frame.midY)
         for (title, detail) in entries {
             let explanation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", detail)).firstMatch
             app.buttons[title + " 说明"].firstMatch.tap()
@@ -108,7 +210,7 @@ final class AppearanceUITests: XCTestCase {
     }
 
     func testDarkModeSwitchAndReturnToSystem() throws {
-        let app = launchSettings()
+        let app = launchSettings("外观")
         let toggle = app.switches["深色模式"].firstMatch
         let follow = app.buttons["跟随系统"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
@@ -118,16 +220,16 @@ final class AppearanceUITests: XCTestCase {
         toggle.tap()
         XCTAssertTrue(follow.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, targetValue)
-        app.buttons["快捷指令"].firstMatch.tap()
-        let bar = app.navigationBars["快捷指令"].firstMatch
+        app.buttons["账本封面"].firstMatch.tap()
+        let bar = app.navigationBars["账本封面"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         XCTAssertEqual(try isDark(bar.screenshot()), targetValue == "1")
-        app.buttons["完成"].firstMatch.tap()
+        app.buttons["取消"].firstMatch.tap()
         XCTAssertTrue(follow.waitForExistence(timeout: 5))
         follow.tap()
         XCTAssertTrue(follow.waitForNonExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, original)
-        app.buttons["快捷指令"].firstMatch.tap()
+        app.buttons["账本封面"].firstMatch.tap()
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         XCTAssertEqual(try isDark(bar.screenshot()), original == "1")
     }

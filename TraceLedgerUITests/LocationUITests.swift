@@ -46,6 +46,7 @@ final class LocationUITests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "label CONTAINS 'Riverside'")).firstMatch.waitForExistence(
                 timeout: 6))
         app.buttons["设置"].firstMatch.tap()
+        app.buttons["服务配置"].firstMatch.tap()
         let preferred = app.buttons["优先匹配的地点"].firstMatch
         XCTAssertTrue(preferred.waitForExistence(timeout: 5))
         preferred.tap()
@@ -69,8 +70,8 @@ final class LocationUITests: XCTestCase {
 
     func testCompactShortcutImports() {
         app.buttons["设置"].firstMatch.tap()
-        app.buttons["快捷指令"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["快捷指令"].waitForExistence(timeout: 5))
+        app.buttons["快捷指令配置"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["快捷指令配置"].firstMatch.waitForExistence(timeout: 5))
         let receipt = app.buttons["一键导入截屏记账"].firstMatch
         let location = app.buttons["导入记录位置"].firstMatch
         for button in [receipt, location] {
@@ -87,7 +88,6 @@ final class LocationUITests: XCTestCase {
         shot.name = "快捷指令导入"
         shot.lifetime = .keepAlways
         add(shot)
-        app.buttons["完成"].firstMatch.tap()
         app.buttons["账本"].firstMatch.tap()
         app.buttons["manual"].firstMatch.tap()
         XCTAssertTrue(app.buttons["receiptPhoto"].waitForExistence(timeout: 5))

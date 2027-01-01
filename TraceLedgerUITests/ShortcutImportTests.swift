@@ -15,11 +15,12 @@ final class ShortcutImportTests: XCTestCase {
             app.launch()
             XCTAssertTrue(app.buttons[button].firstMatch.waitForExistence(timeout: 6))
             app.buttons[button].firstMatch.tap()
-            let system = shortcuts.wait(for: .runningForeground, timeout: 4) ? shortcuts : app
+            // On a fresh simulator Shortcuts can take several seconds to present the signed preview.
+            let system = shortcuts.wait(for: .runningForeground, timeout: 20) ? shortcuts : app
             let add = system.buttons.matching(NSPredicate(format: "label IN %@", ["添加快捷指令", "Add Shortcut"]))
                 .firstMatch
-            XCTAssertTrue(add.waitForExistence(timeout: 8))
-            XCTAssertTrue(system.staticTexts[name].firstMatch.exists)
+            XCTAssertTrue(add.waitForExistence(timeout: 20))
+            XCTAssertTrue(system.staticTexts[name].firstMatch.waitForExistence(timeout: 6))
             let cancel = system.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
             if cancel.exists { cancel.tap() }
             app.terminate()

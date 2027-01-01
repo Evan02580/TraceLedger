@@ -123,7 +123,7 @@ private struct VisitDayRows: View {
         if items.isEmpty {
             Empty(
                 symbol: "mappin.and.ellipse", title: "当天还没有足迹",
-                text: "点「记录位置」在地图上选点，或从「设置 → 快捷指令」导入记录位置指令。")
+                text: "点「记录位置」在地图上选点，或从「设置 → 快捷指令配置」导入记录位置指令。")
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(items) { visit in
@@ -246,11 +246,12 @@ private struct VisitMap: View {
 }
 
 private struct PinBadge: View {
+    @Environment(\.ledgerPalette) private var palette
     let text: String
     let isBill: Bool
     let shift: CGFloat
     var body: some View {
-        let fill = isBill ? Ink.button : Color(0x08765D)
+        let fill = isBill ? palette.button : palette.visitPin
         ZStack(alignment: .bottom) {
             Path { path in
                 path.move(to: CGPoint(x: 17, y: 21))
@@ -266,7 +267,7 @@ private struct PinBadge: View {
                 }
             }
             .font(.system(size: 14, weight: .bold, design: .rounded))
-            .foregroundStyle(.white).padding(.horizontal, 7)
+            .foregroundStyle(isBill ? palette.buttonLabel : .white).padding(.horizontal, 7)
             .frame(minWidth: 28, minHeight: 28)
             .background(fill, in: Capsule())
             .overlay(Capsule().strokeBorder(.white, lineWidth: 2))
@@ -277,6 +278,7 @@ private struct PinBadge: View {
 }
 
 private struct VisitRow: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     let visit: Visit
     let number: Int?
@@ -315,7 +317,7 @@ private struct VisitRow: View {
 
     // A delete drag moves the text, leaving the timeline aligned with the rows above and below.
     private var rail: some View {
-        let color = visit.bill != nil ? Ink.accent : Ink.positive
+        let color = visit.bill != nil ? palette.accent : palette.visitAccent
         return VStack(spacing: 0) {
             Rectangle().fill(first ? Color.clear : Ink.line).frame(width: 2)
             Group {
@@ -334,6 +336,7 @@ private struct VisitRow: View {
 }
 
 struct Sampling: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(Locations.self) private var locations
     @Environment(\.dismiss) var dismiss
     var body: some View {
@@ -345,7 +348,7 @@ struct Sampling: View {
                         .font(.subheadline).foregroundStyle(Ink.sub)
                     TextField("示例公寓 9 号楼、示例园区 C 区", text: $locations.preferred, axis: .vertical)
                         .lineLimit(3...12).font(.body).padding(12)
-                        .background(Ink.canvas, in: RoundedRectangle(cornerRadius: 12))
+                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
                         .accessibilityLabel("预设地点")
                     Message(text: "配置高德后，先在 200 米内按顺序匹配这些地点，再查找最近地点。")
                 }.panel().screenMargins()

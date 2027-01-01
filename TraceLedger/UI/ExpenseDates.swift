@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct JournalHeader<Actions: View>: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 30
@@ -34,12 +35,12 @@ struct JournalHeader<Actions: View>: View {
                     Spacer(minLength: 0)
                     if state.journalWeekOffset != 0 {
                         Button(day.sameDay(.now) ? "今天" : "返回") { state.journalWeekOffset = 0 }
-                            .font(.subheadline.bold()).foregroundStyle(Ink.accent)
+                            .font(.subheadline.bold()).foregroundStyle(palette.accent)
                             .frame(minWidth: 44, minHeight: 44)
                             .accessibilityHint("回到选中日期所在的周")
                     } else if !Calendar.current.isDateInToday(day) {
                         Button("今天") { state.day = Date() }
-                            .font(.subheadline.bold()).foregroundStyle(Ink.accent).frame(
+                            .font(.subheadline.bold()).foregroundStyle(palette.accent).frame(
                                 minWidth: 44, minHeight: 44)
                     }
                     actions()
@@ -236,6 +237,7 @@ private struct WeekDropShape: Shape {
 }
 
 private struct ExpenseDate: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     let date: Date
     let selected: Bool
@@ -265,24 +267,24 @@ private struct ExpenseDate: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 if showWeekday {
-                    Text(date.label("EEEEE")).font(.caption).foregroundStyle(selected ? Ink.accent : Ink.sub)
+                    Text(date.label("EEEEE")).font(.caption).foregroundStyle(selected ? palette.accent : Ink.sub)
                 }
                 let number = Text(date.label("d")).font(.body.weight(.semibold)).monospacedDigit()
                     .padding(3).frame(minWidth: 30, minHeight: 30)
                     .frame(maxWidth: .infinity)
                 let fixedSelection = selected && !showWeekday
-                number.foregroundStyle(fixedSelection ? .white : today ? Ink.accent : Ink.main)
-                    .background(fixedSelection ? Ink.button : today ? Ink.chip : .clear, in: Circle())
+                number.foregroundStyle(fixedSelection ? palette.buttonLabel : today ? palette.accent : Ink.main)
+                    .background(fixedSelection ? palette.button : today ? palette.chip : .clear, in: Circle())
                     .overlay {
                         if let drop {
-                            number.foregroundStyle(.white).background(Ink.button)
+                            number.foregroundStyle(palette.buttonLabel).background(palette.button)
                                 .mask(drop).clipped().accessibilityHidden(true)
                         }
                     }
                 Text(amount).font(.caption2.weight(.medium)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.65)
                     .padding(.horizontal, 2)
-                    .foregroundStyle(cents == nil ? Ink.sub.opacity(0.55) : selected ? Ink.accent : Ink.sub)
+                    .foregroundStyle(cents == nil ? Ink.sub.opacity(0.55) : selected ? palette.accent : Ink.sub)
                     .frame(minWidth: 0, maxWidth: .infinity)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -296,6 +298,7 @@ private struct ExpenseDate: View {
 }
 
 struct DayPicker: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     @State var selection: Date
@@ -343,7 +346,7 @@ struct DayPicker: View {
             HStack(spacing: 6) {
                 Text(selection.label("yyyy年M月")).font(.headline)
                 Image(systemName: showingWheel ? "chevron.up" : "chevron.down").font(.caption.bold())
-                    .foregroundStyle(Ink.accent)
+                    .foregroundStyle(palette.accent)
             }.fixedSize(horizontal: true, vertical: false).frame(minHeight: 44)
         }.buttonStyle(Press()).accessibilityHint(showingWheel ? "查看当月日历" : "快速选择年月")
     }
@@ -353,7 +356,7 @@ struct DayPicker: View {
             Button("回到今天") {
                 state.day = .now
                 dismiss()
-            }.font(.subheadline.weight(.medium)).foregroundStyle(Ink.accent)
+            }.font(.subheadline.weight(.medium)).foregroundStyle(palette.accent)
                 .frame(minHeight: 44)
             IconButton("上个月", "chevron.left", accent: true) { shift(-1) }
             IconButton("下个月", "chevron.right", accent: true) { shift(1) }

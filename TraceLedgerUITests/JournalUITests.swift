@@ -98,7 +98,7 @@ final class JournalUITests: XCTestCase {
             XCTAssertLessThanOrEqual(lastExpense.frame.maxY, barTop)
         }
         tap(tabs[3])
-        XCTAssertTrue(button("快捷指令").waitForExistence(timeout: 4))
+        XCTAssertTrue(button("服务配置").waitForExistence(timeout: 4))
         XCTAssertTrue(tabs[3].isSelected)
         XCTAssertFalse(tabs[0].isSelected)
         tap(tabs[0])
@@ -119,6 +119,7 @@ final class JournalUITests: XCTestCase {
     func testBulkCleanupPreviewCancelAndConfirm() {
         app.launch()
         tap(button("设置"))
+        tap(button("数据与记录"))
         tap(button("批量删除记录"))
         let remove = button("删除所选记录")
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
@@ -171,10 +172,12 @@ final class JournalUITests: XCTestCase {
         tap(button("统计"))
         XCTAssertTrue(app.staticTexts["分类支出"].waitForExistence(timeout: 6))
         tap(button("设置"))
+        tap(button("服务配置"))
         tap(button("优先匹配的地点"))
         XCTAssertTrue(app.navigationBars["优先匹配的地点"].waitForExistence(timeout: 4))
         tap(button("完成"))
-        tap(button("快捷指令"))
+        tap(app.navigationBars.firstMatch.buttons.firstMatch)
+        tap(button("快捷指令配置"))
         XCTAssertTrue(button("一键导入截屏记账").waitForExistence(timeout: 3))
         XCTAssertTrue(button("导入记录位置").exists)
     }
@@ -226,6 +229,7 @@ final class JournalUITests: XCTestCase {
                 NSPredicate(format: "label CONTAINS '盒马鲜生' AND label CONTAINS '58.80' AND label CONTAINS '部分退款'")
             ).firstMatch.waitForExistence(timeout: 5))
         tap(button("设置"))
+        tap(button("数据与记录"))
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS '导出账单'")).firstMatch)
         XCTAssertTrue(
             app.buttons.matching(NSPredicate(format: "label CONTAINS '年记录'")).firstMatch.waitForExistence(
@@ -259,6 +263,7 @@ final class JournalUITests: XCTestCase {
     func testReviewImportCancelCommitAndRepeat() {
         app.launch()
         tap(button("设置"))
+        tap(button("数据与记录"))
         tap(button("导入账单和位置"))
         tap(button("试用示例工作簿"))
         XCTAssertTrue(
@@ -276,6 +281,7 @@ final class JournalUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 6))
         tap(button("设置"))
+        XCTAssertTrue(app.navigationBars["数据与记录"].waitForExistence(timeout: 4))
         tap(button("导入账单和位置"))
         tap(button("试用示例工作簿"))
         XCTAssertTrue(

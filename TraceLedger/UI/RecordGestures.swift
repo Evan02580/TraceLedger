@@ -363,6 +363,7 @@ private struct JournalSwipes: ViewModifier {
 }
 
 struct UndoRecordBanner: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -380,9 +381,9 @@ struct UndoRecordBanner: View {
                     } label: {
                         Label("撤销", systemImage: "arrow.uturn.backward").font(.subheadline.bold())
                             .frame(minHeight: 46).contentShape(Rectangle())
-                    }.foregroundStyle(Ink.panel).accessibilityLabel("撤销")
+                    }.foregroundStyle(palette.panel).accessibilityLabel("撤销")
                 }
-                .foregroundStyle(Ink.panel)
+                .foregroundStyle(palette.panel)
                 .padding(.horizontal, 20)
                 .background(Ink.main, in: Capsule())
                 .shadow(color: .black.opacity(0.13), radius: 7, y: 3)

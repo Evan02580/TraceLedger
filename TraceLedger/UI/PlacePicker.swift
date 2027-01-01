@@ -3,6 +3,7 @@ import SwiftUI
 
 /// A map selection is a draft. Only the caller writes it to the ledger after explicit confirmation.
 struct PlacePicker: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(Locations.self) private var locations
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -143,12 +144,12 @@ struct PlacePicker: View {
             }
             .overlay {
                 // The dot, not the middle of the raised badge, marks the exact camera centre.
-                Circle().fill(Ink.button).frame(width: 10, height: 10)
+                Circle().fill(palette.button).frame(width: 10, height: 10)
                     .overlay(Circle().stroke(.white, lineWidth: 2))
                     .overlay {
                         Image(systemName: "mappin.circle.fill")
                             .font(.system(size: 36, weight: .medium))
-                            .symbolRenderingMode(.palette).foregroundStyle(.white, Ink.button)
+                            .symbolRenderingMode(.palette).foregroundStyle(palette.buttonLabel, palette.button)
                             .background(.white, in: Circle()).offset(y: -25)
                     }
                     .shadow(color: .black.opacity(0.2), radius: 3, y: 2)
@@ -168,13 +169,13 @@ struct PlacePicker: View {
                 Message(text: locationError, symbol: "location.slash", warning: true)
             }
             HStack(spacing: 10) {
-                Image(systemName: "mappin.and.ellipse").foregroundStyle(Ink.accent).accessibilityHidden(true)
+                Image(systemName: "mappin.and.ellipse").foregroundStyle(palette.accent).accessibilityHidden(true)
                 TextField("地点名称（选填）", text: Binding(get: { selection?.name ?? "" }, set: editName))
                     .font(.body).foregroundStyle(Ink.main).focused($focus, equals: .name)
                     .accessibilityLabel("地点名称").accessibilityIdentifier("pickedPlaceName")
                     .submitLabel(.done).onSubmit { focus = nil }.frame(minHeight: 44)
                 if locating { ProgressView().accessibilityLabel("正在定位") }
-            }.padding(.horizontal, 12).background(Ink.panel, in: RoundedRectangle(cornerRadius: 12))
+            }.padding(.horizontal, 12).background(palette.panel, in: RoundedRectangle(cornerRadius: 12))
             if focus == nil {
                 if let point = selection?.device {
                     HStack {
@@ -272,7 +273,7 @@ struct PlacePicker: View {
                     focus = nil
                 }
             }
-        }.padding(.leading, 12).background(Ink.panel, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(.leading, 12).background(palette.panel, in: RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal, 18).padding(.vertical, 10)
     }
 
@@ -301,7 +302,7 @@ struct PlacePicker: View {
                     Divider()
                 }
             }.padding(.horizontal, 18)
-        }.background(Ink.canvas).scrollDismissesKeyboard(.interactively)
+        }.background(palette.canvas).scrollDismissesKeyboard(.interactively)
     }
 
     private func editName(_ value: String) {

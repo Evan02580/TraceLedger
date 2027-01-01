@@ -257,6 +257,6 @@ final class Locations: NSObject, CLLocationManagerDelegate {
 private enum ShortcutLocationError: LocalizedError {
     case updateShortcut
     var errorDescription: String? {
-        "未收到当前位置。请从迹账的「设置 → 快捷指令」重新导入「迹账记录位置」，并先运行一次允许定位。"
+        "未收到当前位置。请从迹账的「设置 → 快捷指令配置」重新导入「迹账记录位置」，并先运行一次允许定位。"
     }
 }

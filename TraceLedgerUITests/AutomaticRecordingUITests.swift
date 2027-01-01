@@ -17,7 +17,7 @@ final class AutomaticRecordingUITests: XCTestCase {
     private func sendReceipt(incomplete: Bool) {
         continueAfterFailure = false
         app.launchArguments = [
-            "-demo", "-settings", "-verifyBackgroundReceipt", "-AppleLanguages", "(zh-Hans)", "-AppleLocale",
+            "-demo", "-shortcuts", "-verifyBackgroundReceipt", "-AppleLanguages", "(zh-Hans)", "-AppleLocale",
             "zh_CN",
         ]
         if incomplete { app.launchArguments.append("-incompleteReceipt") }

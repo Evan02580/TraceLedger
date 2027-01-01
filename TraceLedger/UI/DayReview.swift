@@ -56,6 +56,7 @@ struct DayReview: View {
 }
 
 private struct DayEvents: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var type
     @Query private var bills: [Bill]
@@ -85,7 +86,7 @@ private struct DayEvents: View {
                             0.5)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("\(bills.count) 笔账单", systemImage: "receipt").foregroundStyle(Ink.accent)
+                    Label("\(bills.count) 笔账单", systemImage: "receipt").foregroundStyle(palette.accent)
                     Label("\(visits.count) 条位置", systemImage: "location.fill").foregroundStyle(Ink.positive)
                 }.font(.subheadline.weight(.medium))
             }.panel()

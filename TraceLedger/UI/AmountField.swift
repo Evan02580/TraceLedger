@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct AmountField<Field: Hashable>: View {
+    @Environment(\.ledgerPalette) private var palette
     @Binding var text: String
     let focus: FocusState<Field?>.Binding
     let equals: Field
@@ -17,7 +18,7 @@ struct AmountField<Field: Hashable>: View {
                 }
             })
         HStack(spacing: 8) {
-            Text("¥").font(.title.bold()).foregroundStyle(Ink.accent).accessibilityHidden(true)
+            Text("¥").font(.title.bold()).foregroundStyle(palette.accent).accessibilityHidden(true)
             AmountInput(text: $text, active: editing)
                 .focused(focus, equals: equals)
                 .frame(maxWidth: .infinity, minHeight: 50)
@@ -25,7 +26,7 @@ struct AmountField<Field: Hashable>: View {
                 let value = AmountExpression.resolved(text)
                 Text("= " + (value ?? "—"))
                     .font(.system(.title3, design: .rounded, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(value == nil ? Ink.sub : Ink.accent)
+                    .foregroundStyle(value == nil ? Ink.sub : palette.accent)
                     .lineLimit(1).minimumScaleFactor(0.55).frame(maxWidth: 142, alignment: .trailing)
                     .accessibilityLabel(value.map { "计算结果 " + $0 + " 元" } ?? "暂无结果")
                     .accessibilityIdentifier("amountResult")
@@ -35,6 +36,7 @@ struct AmountField<Field: Hashable>: View {
 }
 
 private struct AmountInput: UIViewRepresentable {
+    @Environment(\.ledgerPalette) private var palette
     @Binding var text: String
     @Binding var active: Bool
 
@@ -46,7 +48,7 @@ private struct AmountInput: UIViewRepresentable {
         field.accessibilityLabel = "支出金额"
         field.accessibilityIdentifier = "amount"
         field.textColor = UIColor(Ink.main)
-        field.tintColor = UIColor(Ink.accent)
+        field.tintColor = UIColor(palette.accent)
         let font = UIFont.monospacedDigitSystemFont(ofSize: 34, weight: .bold)
         let face = UIFont(descriptor: font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor, size: 34)
         field.font = UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: face, maximumPointSize: 40)
@@ -134,9 +136,10 @@ private struct AmountInput: UIViewRepresentable {
         }
 
         func operators(for field: UITextField) -> UIView {
+            let palette = parent.palette
             let bar = UIInputView(frame: CGRect(x: 0, y: 0, width: 375, height: 52), inputViewStyle: .keyboard)
             bar.autoresizingMask = [.flexibleWidth]
-            bar.backgroundColor = UIColor(Ink.canvas)
+            bar.backgroundColor = UIColor(palette.canvas)
             bar.isOpaque = true
             let stack = UIStackView()
             stack.distribution = .fillEqually
@@ -159,8 +162,8 @@ private struct AmountInput: UIViewRepresentable {
             for (symbol, icon, spoken, id) in keys {
                 var style = symbol == "=" ? UIButton.Configuration.filled() : .tinted()
                 style.cornerStyle = .large
-                style.baseBackgroundColor = UIColor(Ink.button)
-                style.baseForegroundColor = symbol == "=" ? .white : UIColor(Ink.accent)
+                style.baseBackgroundColor = UIColor(palette.button)
+                style.baseForegroundColor = UIColor(symbol == "=" ? palette.buttonLabel : palette.accent)
                 style.image = UIImage(
                     systemName: icon,
                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold))

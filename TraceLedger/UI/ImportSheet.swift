@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ImportSheet: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.modelContext) private var context
@@ -129,7 +130,7 @@ struct ImportSheet: View {
                 Divider()
                 ShareLink(item: sample) {
                     Label("保存示例表格", systemImage: "square.and.arrow.up").font(.subheadline.bold()).foregroundStyle(
-                        Ink.accent
+                        palette.accent
                     )
                     .frame(minHeight: 44)
                 }
@@ -146,7 +147,7 @@ struct ImportSheet: View {
                 columns: Array(repeating: GridItem(.flexible()), count: textSize.isAccessibilitySize ? 2 : 4),
                 spacing: 12
             ) {
-                count("\(plan.bills.count)", "账单", Ink.accent)
+                count("\(plan.bills.count)", "账单", palette.accent)
                 count("\(plan.visits.count)", "位置", Ink.positive)
                 skipped(plan.duplicateRows, title: "重复", warning: false)
                 skipped(plan.issues, title: "异常", warning: true)
@@ -176,7 +177,7 @@ struct ImportSheet: View {
             NavigationLink {
                 ImportIssueList(rows: rows, warning: warning)
             } label: {
-                count("\(rows.count)", title, warning ? Ink.caution : Ink.accent, linked: true)
+                count("\(rows.count)", title, warning ? Ink.caution : palette.accent, linked: true)
             }
             .buttonStyle(Press())
             .accessibilityIdentifier(warning ? "importIssues" : "importDuplicates")
@@ -302,6 +303,7 @@ struct ImportSheet: View {
 }
 
 private struct ImportIssueList: View {
+    @Environment(\.ledgerPalette) private var palette
     let rows: [ImportIssue]
     let warning: Bool
 
@@ -314,7 +316,7 @@ private struct ImportIssueList: View {
                     Text(issue.line).font(.body.weight(.medium))
                     Text(issue.reason).font(.subheadline).foregroundStyle(warning ? Ink.caution : Ink.sub)
                 }.padding(.vertical, 5)
-            }.listRowBackground(Ink.panel)
+            }.listRowBackground(palette.panel)
                 .accessibilityIdentifier("importProblem-\(issue.id)")
         }
         .scrollContentBackground(.hidden).sheetStyle()

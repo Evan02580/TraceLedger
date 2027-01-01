@@ -2,60 +2,185 @@ import QuickLook
 import SwiftUI
 
 struct Settings: View {
-    @Environment(AppState.self) var state
-    @Environment(Locations.self) var locations
+    @Environment(AppState.self) private var state
+    @Environment(\.ledgerPalette) private var palette
+
+    var body: some View {
+        @Bindable var app = state
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Header("设置") { DemoTag() }
+                    SettingsGroup {
+                        ForEach(SettingsPage.allCases, id: \.self) { page in
+                            NavigationRow(title: page.rawValue, symbol: page.symbol) {
+                                state.settingsPage = page
+                            }
+                        }
+                    }
+                }.screenMargins()
+            }
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                Text(version).font(.footnote).foregroundStyle(Ink.sub).padding(.vertical, 16)
+            }
+        }
+        .background(palette.canvas.ignoresSafeArea())
+        .navigationTitle("设置")
+        .navigationDestination(item: $app.settingsPage) { page in
+            SettingsDetail(page: page)
+        }
+    }
+}
+
+private struct SettingsDetail: View {
+    @Environment(AppState.self) private var state
+    @Environment(Locations.self) private var locations
+    @Environment(\.ledgerPalette) private var palette
+    let page: SettingsPage
+
     var body: some View {
         @Bindable var manager = locations
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Header("设置") { DemoTag() }
-                VStack(spacing: 0) {
-                    NavigationRow(title: "快捷指令", symbol: "square.stack.3d.up") { state.open(.shortcuts) }
-                    Divider().padding(.leading, 36)
-                    NavigationRow(
-                        title: "账本封面", symbol: "photo",
-                        detail: state.covers.choice == nil ? "海河" : "自定义"
-                    ) { state.open(.cover) }
-                    Divider().padding(.leading, 36)
-                    NavigationRow(title: "识别与地图服务", symbol: "text.viewfinder") { state.open(.services) }
-                    Divider().padding(.leading, 36)
-                    NavigationRow(title: "自定义提示词", symbol: "text.quote") { state.open(.prompts) }
-                    Divider().padding(.leading, 36)
-                    NavigationRow(title: "优先匹配的地点", symbol: "mappin.and.ellipse") { state.open(.sampling) }
-                }.padding(.horizontal, 16).settingsGroup()
-                VStack(alignment: .leading, spacing: 0) {
-                    AutomaticRecordingToggle()
-                    Divider()
-                    SettingsToggle(
-                        title: "记账时补充地点", isOn: $manager.attach,
-                        explanation: "识别账单时，只为过去 15 分钟内的餐饮、超市、娱乐和医疗消费补充地点。")
-                    Divider()
-                    AppearanceToggle()
-                }.tint(Ink.positive).padding(.horizontal, 16).settingsGroup()
-                VStack(spacing: 0) {
-                    NavigationRow(title: "导入账单和位置", symbol: "square.and.arrow.down") { state.open(.transfer) }
-                    Divider().padding(.leading, 36)
-                    NavigationRow(title: "导出账单和位置", symbol: "square.and.arrow.up", detail: "Excel / CSV") {
-                        state.open(.export)
+                switch page {
+                case .services:
+                    if state.isolated {
+                        Message(text: "预览中不读取或保存真实密钥。", symbol: "lock")
                     }
-                    Divider().padding(.leading, 36)
-                    NavigationRow(title: "批量删除记录", symbol: "trash") { state.open(.cleanup) }
-                }.padding(.horizontal, 16).settingsGroup()
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(state.demo ? "示例账本会在重启后重置。" : "账单和位置保存在这台设备上。")
-                    Text("截图在本机识别。启用 DeepSeek 会发送账单文字，启用高德会发送地点查询。底图由系统地图提供。")
-                }.font(.footnote).foregroundStyle(Ink.sub).lineSpacing(2).padding(.horizontal, 6)
-                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                    Text("迹账 \(version)").font(.footnote).foregroundStyle(Ink.sub)
-                        .frame(maxWidth: .infinity)
+                    SettingsGroup(dividerInset: 0) {
+                        ServicePanel(kind: .deepSeek)
+                        NavigationRow(title: "自定义提示词", symbol: "text.quote") { state.open(.prompts) }
+                    }
+                    SettingsGroup(dividerInset: 0) {
+                        ServicePanel(kind: .amap)
+                        NavigationRow(title: "优先匹配的地点", symbol: "mappin.and.ellipse") { state.open(.sampling) }
+                    }
+                    Message(text: "密钥保存在本机钥匙串。移除后恢复本机处理，已存记录不受影响。", symbol: "key")
+                case .appearance:
+                    SettingsGroup {
+                        NavigationRow(
+                            title: "账本封面", symbol: "photo",
+                            detail: state.covers.choice == nil ? "海河" : "自定义"
+                        ) { state.open(.cover) }
+                        ThemePicker()
+                        AppearanceToggle()
+                    }
+                case .shortcuts:
+                    SettingsGroup {
+                        ShortcutRow(kind: .receipt)
+                        ShortcutRow(kind: .location)
+                    }
+                    SettingsGroup {
+                        AutomaticRecordingToggle()
+                        SettingsToggle(
+                            title: "记账时补充地点", symbol: "location", isOn: $manager.attach,
+                            explanation: "识别账单时，只为过去 15 分钟内的餐饮、超市、娱乐和医疗消费补充地点。")
+                    }
+                case .records:
+                    SettingsGroup {
+                        NavigationRow(title: "导入账单和位置", symbol: "square.and.arrow.down") { state.open(.transfer) }
+                        NavigationRow(title: "导出账单和位置", symbol: "square.and.arrow.up", detail: "Excel / CSV") {
+                            state.open(.export)
+                        }
+                        NavigationRow(title: "批量删除记录", symbol: "trash", destructive: true) { state.open(.cleanup) }
+                    }
                 }
             }.screenMargins()
-        }.background(Ink.canvas.ignoresSafeArea())
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(palette.canvas.ignoresSafeArea())
+        .navigationTitle(page.rawValue)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+}
+
+private let settingsRowHeight: CGFloat = 52
+
+private struct SettingsGroup<Content: View>: View {
+    @Environment(\.ledgerPalette) private var palette
+    var dividerInset: CGFloat = 36
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group(subviews: content) { rows in
+                ForEach(rows) { row in
+                    if row.id != rows.first?.id { Divider().padding(.leading, dividerInset) }
+                    row
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .background(palette.panel, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+}
+
+private struct SettingsIcon: View {
+    @Environment(\.ledgerPalette) private var palette
+    let symbol: String
+    var destructive = false
+
+    var body: some View {
+        Image(systemName: symbol).font(.body.weight(.medium))
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .foregroundStyle(destructive ? Ink.red : palette.accent)
+            .frame(width: 24).accessibilityHidden(true)
+    }
+}
+
+private struct ThemePicker: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                label
+                Spacer(minLength: 0)
+                colors
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                label
+                colors
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+        }.frame(minHeight: settingsRowHeight)
+    }
+
+    private var label: some View {
+        HStack(spacing: 12) {
+            SettingsIcon(symbol: "paintpalette")
+            Text("主题")
+        }
+    }
+
+    private var colors: some View {
+        HStack(spacing: 0) {
+            ForEach(LedgerTheme.allCases, id: \.self) { theme in
+                let selected = state.theme == theme
+                Button {
+                    state.theme = theme
+                } label: {
+                    Circle().fill(theme.palette.button).frame(width: 26, height: 26)
+                        .overlay {
+                            if selected {
+                                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(theme.palette.buttonLabel)
+                                Circle().stroke(theme.palette.accent, lineWidth: 2).padding(-4)
+                            }
+                        }
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(Press()).accessibilityLabel(theme.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
     }
 }
 
 private struct SettingsToggle: View {
+    @Environment(\.ledgerPalette) private var palette
     let title: String
+    let symbol: String
     @Binding var isOn: Bool
     let explanation: String
     var requesting = false
@@ -63,17 +188,19 @@ private struct SettingsToggle: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Text(title).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
+            SettingsIcon(symbol: symbol).padding(.trailing, 12)
+            Text(title).accessibilityHidden(true)
             SettingsInfo(
                 label: title + "说明", explanation: explanation, notificationsUnavailable: notificationsUnavailable)
             Spacer(minLength: 0)
-            Toggle(title, isOn: $isOn).labelsHidden().accessibilityLabel(title)
+            Toggle(title, isOn: $isOn).tint(palette.button).labelsHidden().accessibilityLabel(title)
                 .disabled(requesting).layoutPriority(1)
-        }.frame(minHeight: 52)
+        }.frame(minHeight: settingsRowHeight)
     }
 }
 
 private struct SettingsInfo: View {
+    @Environment(\.ledgerPalette) private var palette
     let label: String
     let explanation: String
     var notificationsUnavailable = false
@@ -98,7 +225,7 @@ private struct SettingsInfo: View {
                         .foregroundStyle(Ink.caution)
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                         Link("前往通知设置", destination: url)
-                            .tint(Ink.accent).frame(minHeight: 44)
+                            .tint(palette.accent).frame(minHeight: 44)
                     }
                 }
             }
@@ -111,6 +238,7 @@ private struct SettingsInfo: View {
 }
 
 private struct AppearanceToggle: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var colorScheme
 
@@ -119,19 +247,20 @@ private struct AppearanceToggle: View {
             get: { (state.appearance.colorScheme ?? colorScheme) == .dark },
             set: { state.appearance = $0 ? .dark : .light })
         HStack(spacing: 12) {
+            SettingsIcon(symbol: "moon")
             Text("深色模式").accessibilityHidden(true)
             Spacer(minLength: 0)
             if state.appearance == .system {
                 Text("跟随系统").font(.subheadline).foregroundStyle(Ink.sub)
             } else {
                 Button("跟随系统") { state.appearance = .system }
-                    .font(.subheadline).foregroundStyle(Ink.accent)
+                    .font(.subheadline).foregroundStyle(palette.accent)
                     .frame(minHeight: 44).buttonStyle(Press())
                     .accessibilityHint("恢复随系统切换外观")
             }
-            Toggle("深色模式", isOn: isDark).labelsHidden()
+            Toggle("深色模式", isOn: isDark).tint(palette.button).labelsHidden()
                 .accessibilityLabel("深色模式").layoutPriority(1)
-        }.lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 52)
+        }.lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: settingsRowHeight)
     }
 }
 
@@ -142,7 +271,7 @@ private struct AutomaticRecordingToggle: View {
 
     var body: some View {
         SettingsToggle(
-            title: "自动记账", isOn: Binding(get: { state.autoRecord }, set: setEnabled),
+            title: "自动记账", symbol: "bolt", isOn: Binding(get: { state.autoRecord }, set: setEnabled),
             explanation: "快捷指令在后台记账，点通知可修改。识别失败、信息不全或疑似重复的账单会留在账本里待确认。",
             requesting: requesting,
             notificationsUnavailable: state.autoRecord && state.notificationUnavailable && !requesting
@@ -165,16 +294,11 @@ private struct AutomaticRecordingToggle: View {
     }
 }
 
-extension View {
-    fileprivate func settingsGroup() -> some View {
-        background(Ink.panel, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-    }
-}
-
 private struct NavigationRow: View {
     let title: String
     let symbol: String
     var detail = ""
+    var destructive = false
     var action: () -> Void
     @Environment(\.dynamicTypeSize) private var type
 
@@ -186,45 +310,16 @@ private struct NavigationRow: View {
             : AnyLayout(HStackLayout(spacing: 8))
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: symbol).font(.body.weight(.medium)).foregroundStyle(Ink.sub)
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                    .frame(width: 24).accessibilityHidden(true)
+                SettingsIcon(symbol: symbol, destructive: destructive)
                 layout {
-                    Text(title).multilineTextAlignment(.leading)
+                    Text(title).multilineTextAlignment(.leading).foregroundStyle(destructive ? Ink.red : Ink.main)
                     if !stacked { Spacer(minLength: 0) }
                     if !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(Ink.sub) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(Ink.sub)
-            }.padding(.vertical, 6).frame(minHeight: 52).contentShape(Rectangle())
-        }.buttonStyle(Press())
-    }
-}
-
-struct Integrations: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var type
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 0) {
-                    shortcutRow("截屏记账", symbol: "text.viewfinder", kind: .receipt)
-                    Divider().padding(.leading, 36)
-                    shortcutRow("记录位置", symbol: "location.fill", kind: .location)
-                }.padding(.horizontal, 16).settingsGroup()
-                    .frame(maxWidth: 580).padding(.horizontal, 18).padding(.top, 12)
-            }.sheetStyle().navigationTitle("快捷指令")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-        }.presentationDetents(type.isAccessibilitySize ? [.large] : [.height(240), .large])
-    }
-
-    private func shortcutRow(_ title: String, symbol: String, kind: BundledShortcut) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).foregroundStyle(Ink.accent).frame(width: 24).accessibilityHidden(true)
-            Text(title)
-            Spacer(minLength: 0)
-            ImportShortcut(kind: kind, compact: true).layoutPriority(1)
-        }.frame(minHeight: 60)
+                Image(systemName: "chevron.right").font(.caption.weight(.medium))
+                    .foregroundStyle(destructive ? Ink.red : Ink.sub)
+            }.padding(.vertical, 6).frame(minHeight: settingsRowHeight).contentShape(Rectangle())
+        }.buttonStyle(Press()).accessibilityLabel(title).accessibilityValue(detail)
     }
 }
 
@@ -232,83 +327,64 @@ enum BundledShortcut: String {
     case receipt = "迹账截屏记账"
     case location = "迹账记录位置"
     var url: URL? { Bundle.main.url(forResource: rawValue, withExtension: "shortcut") }
-    var title: String { self == .receipt ? "一键导入截屏记账" : "导入记录位置" }
+    var title: String { self == .receipt ? "截屏记账" : "记录位置" }
 }
 
-struct ImportShortcut: View {
+private struct ShortcutRow: View {
+    @Environment(\.ledgerPalette) private var palette
     let kind: BundledShortcut
-    var prominent = true
-    var compact = false
-    @Environment(\.dismiss) private var dismiss
     @State private var preview: URL?
     @State private var missing = false
+
     var body: some View {
-        Button {
-            guard let url = kind.url else {
-                missing = true
-                return
-            }
-            UIApplication.shared.open(url) { accepted in
-                if accepted { dismiss() } else { preview = url }
-            }
-        } label: {
-            if compact {
+        HStack(spacing: 12) {
+            SettingsIcon(symbol: kind == .receipt ? "viewfinder" : "location.circle")
+            Text(kind.title)
+            Spacer(minLength: 0)
+            Button {
+                guard let url = kind.url else {
+                    missing = true
+                    return
+                }
+                UIApplication.shared.open(url) { accepted in
+                    if !accepted { preview = url }
+                }
+            } label: {
                 Text("导入").font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Ink.accent)
+                    .foregroundStyle(palette.accent)
                     .padding(.horizontal, 16).padding(.vertical, 6)
-                    .background(Ink.chip, in: Capsule())
+                    .background(palette.chip, in: Capsule())
                     .frame(minWidth: 60, minHeight: 48)
-            } else {
-                ActionLabel(
-                    text: kind.title, symbol: "square.and.arrow.down", primary: prominent && kind == .receipt)
             }
-        }.buttonStyle(Press()).accessibilityLabel(kind.title).quickLookPreview($preview)
+            .buttonStyle(Press()).layoutPriority(1)
+            .accessibilityLabel(kind == .receipt ? "一键导入截屏记账" : "导入记录位置")
+            .quickLookPreview($preview)
             .alert("未找到快捷指令文件", isPresented: $missing) {
                 Button("好", role: .cancel) {}
             } message: {
                 Text("当前版本缺少「\(kind.rawValue)」文件，请更新迹账后再试。")
             }
+        }.frame(minHeight: settingsRowHeight)
     }
 }
 
-struct ServiceSettings: View {
-    @Environment(AppState.self) private var state
-    @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if state.isolated {
-                        Message(text: "预览中不读取或保存真实密钥。", symbol: "lock")
-                    }
-                    VStack(spacing: 0) {
-                        ServicePanel(
-                            kind: .deepSeek, title: "DeepSeek",
-                            info: "使用 deepseek-flash 整理账单。启用后会发送账单文字、当前时间和对应提示词，原始图片留在本机。可能产生 API 费用。")
-                        Divider()
-                        ServicePanel(
-                            kind: .amap, title: "高德地图",
-                            info: "使用高德 Web 服务密钥。查找地点时会发送转换后的坐标和查询词，例如预设地点或商户名。")
-                    }
-                    .padding(.horizontal, 16).settingsGroup()
-                    Message(text: "密钥保存在本机钥匙串。移除后恢复本机处理，已存记录不受影响。", symbol: "key")
-                }.screenMargins()
-            }
-            .scrollDismissesKeyboard(.interactively).sheetStyle().navigationTitle("识别与地图服务")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+extension Secret {
+    fileprivate var title: String { self == .deepSeek ? "DeepSeek" : "高德地图" }
+    fileprivate var info: String {
+        switch self {
+        case .deepSeek:
+            "使用 deepseek-flash 整理账单。启用后会发送账单文字、当前时间和对应提示词，原始图片留在本机。可能产生 API 费用。"
+        case .amap:
+            "使用高德 Web 服务密钥。查找地点时会发送转换后的坐标和查询词，例如预设地点或商户名。"
         }
-        .presentationDetents(type >= .xxLarge ? [.large] : [.height(state.isolated ? 405 : 370), .large])
     }
 }
 
 private struct ServicePanel: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var type
     let kind: Secret
-    let title: String
-    let info: String
     @State private var input = ""
     @State private var configured = false
     @State private var failure: String?
@@ -323,8 +399,8 @@ private struct ServicePanel: View {
         VStack(alignment: .leading, spacing: 4) {
             layout {
                 HStack(spacing: 0) {
-                    Text(title).font(.headline)
-                    SettingsInfo(label: title + " 说明", explanation: info)
+                    Text(kind.title).font(.headline)
+                    SettingsInfo(label: kind.title + " 说明", explanation: kind.info)
                 }
                 if !type.isAccessibilitySize { Spacer(minLength: 0) }
                 HStack(spacing: 12) {
@@ -333,9 +409,9 @@ private struct ServicePanel: View {
                     if configured {
                         Button("移除", role: .destructive) { confirm = true }
                             .font(.subheadline).frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("移除 " + title + " 密钥")
+                            .accessibilityLabel("移除 " + kind.title + " 密钥")
                             .confirmationDialog(
-                                "移除 \(title) 密钥并关闭此服务？", isPresented: $confirm, titleVisibility: .visible
+                                "移除 \(kind.title) 密钥并关闭此服务？", isPresented: $confirm, titleVisibility: .visible
                             ) {
                                 Button("移除", role: .destructive) { write("") }
                                 Button("取消", role: .cancel) {}
@@ -345,18 +421,18 @@ private struct ServicePanel: View {
             }
             layout {
                 SecureField(configured ? "输入新密钥" : "输入 API Key", text: $input)
-                    .accessibilityLabel(title + " 密钥")
+                    .accessibilityLabel(kind.title + " 密钥")
                     .font(.subheadline).textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($focused).submitLabel(.done).onSubmit { save() }
                     .onChange(of: input) { _, _ in failure = nil }
                     .frame(minHeight: 44).padding(.horizontal, 12)
-                    .background(Ink.canvas, in: RoundedRectangle(cornerRadius: 10))
+                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 10))
                 Button(action: save) {
                     Text(configured ? "更新密钥" : "保存并启用")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Ink.accent)
+                        .foregroundStyle(palette.accent)
                         .padding(.horizontal, 12).frame(minHeight: 44)
-                        .background(Ink.chip, in: RoundedRectangle(cornerRadius: 10))
+                        .background(palette.chip, in: RoundedRectangle(cornerRadius: 10))
                 }.fixedSize(horizontal: true, vertical: false)
                     .buttonStyle(Press()).disabled(input.trimmed.isEmpty)
                     .opacity(state.isolated || input.trimmed.isEmpty ? 0.55 : 1)

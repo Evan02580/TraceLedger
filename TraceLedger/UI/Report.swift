@@ -105,6 +105,7 @@ private struct MonthPage: View {
 }
 
 private struct MonthReport: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var type
     @Query private var rows: [Bill]
@@ -190,10 +191,10 @@ private struct MonthReport: View {
                 .accessibilityIdentifier("reportDayFocus")
             Spacer()
             Text("¥" + Money.string(value?.cents ?? 0)).font(.footnote.bold().monospacedDigit())
-        }.foregroundStyle(Ink.accent).padding(.top, 6)
+        }.foregroundStyle(palette.accent).padding(.top, 6)
         Chart(daily) { point in
             BarMark(x: .value("日期", point.id, unit: .day), y: .value("元", Double(point.cents) / 100))
-                .foregroundStyle(point.id.sameDay(focus) ? Ink.accent : Ink.accent.opacity(0.52))
+                .foregroundStyle(point.id.sameDay(focus) ? palette.accent : palette.accent.opacity(0.52))
                 .cornerRadius(3).accessibilityLabel(point.id.label("M月d日")).accessibilityValue(
                     Money.string(point.cents) + " 元")
         }
@@ -312,6 +313,7 @@ struct Browse: View {
 }
 
 private struct ReportHeader: View {
+    @Environment(\.ledgerPalette) private var palette
     @Binding var month: Date
     let previous: Date?
     let next: Date?
@@ -335,7 +337,7 @@ private struct ReportHeader: View {
             Text("统计").font(.title.bold()).accessibilityAddTraits(.isHeader)
             if !month.sameMonth(.now) {
                 Button("回到当月") { month = .now }
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Ink.accent)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(palette.accent)
                     .frame(minHeight: 44)
             } else {
                 DemoTag()
@@ -383,6 +385,7 @@ private struct ReportMonthButton: View {
 }
 
 private struct ReportMonthPicker: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     @Binding var selection: Date
     @Query(SpendingCalendar.reportDates()) private var bills: [Bill]
@@ -413,10 +416,11 @@ private struct ReportMonthPicker: View {
                                 }
                             }
                             .font(.body.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Ink.accent : Ink.main)
+                            .foregroundStyle(selected ? palette.accent : Ink.main)
                             .padding(.horizontal, 14).frame(height: height)
                             .background(
-                                selected ? Ink.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 14)
+                                selected ? palette.accent.opacity(0.09) : .clear,
+                                in: RoundedRectangle(cornerRadius: 14)
                             )
                             .contentShape(Rectangle())
                         }.buttonStyle(Press()).accessibilityAddTraits(selected ? .isSelected : [])

@@ -18,20 +18,14 @@ extension Color {
 }
 
 enum Ink {
-    static let page = Color.themed(0xFFFFFF, 0x10141B)
-    static let canvas = Color.themed(0xF5F7FB, 0x0E1421)
-    static let panel = Color.themed(0xFFFFFF, 0x192337)
     static let wash = Color.themed(0xEBF0FA, 0x24314A)
     static let main = Color.themed(0x112341, 0xF3F6FF)
     static let sub = Color.themed(0x596981, 0xACBDD8)
     static let line = Color.themed(0xE4E9F2, 0x33435B)
-    static let accent = Color.themed(0x2455D8, 0x98B9FF)
-    static let button = Color.themed(0x265AE4, 0x305EE1)
     static let positive = Color.themed(0x08765D, 0x66DEBA)
     static let caution = Color.themed(0x995110, 0xF6C06A)
     static let red = Color.themed(0xBD3235, 0xFF9198)
     static let destructiveFill = Color.themed(0xC92930, 0xCE3238)
-    static let chip = Color.themed(0xE7EEFF, 0x233A68)
 }
 
 extension Category {
@@ -73,6 +67,7 @@ struct Press: ButtonStyle {
 }
 
 struct ActionLabel: View {
+    @Environment(\.ledgerPalette) private var palette
     let text: String
     var symbol: String?
     var primary = true
@@ -82,7 +77,7 @@ struct ActionLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             if loading {
-                ProgressView().tint(primary ? .white : Ink.accent)
+                ProgressView().tint(primary ? palette.buttonLabel : palette.accent)
             } else if let symbol {
                 Image(systemName: symbol).imageScale(.medium).accessibilityHidden(true)
             }
@@ -91,13 +86,16 @@ struct ActionLabel: View {
         .font(.body.weight(.semibold))
         .padding(.horizontal, 10).padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: 52)
-        .foregroundStyle(primary ? Color.white : Ink.accent)
-        .background(primary ? Ink.button : Ink.chip, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .foregroundStyle(primary ? palette.buttonLabel : palette.accent)
+        .background(
+            primary ? palette.button : palette.chip, in: RoundedRectangle(cornerRadius: 17, style: .continuous)
+        )
         .opacity(enabled || loading ? 1 : 0.55)
     }
 }
 
 struct IconButton: View {
+    @Environment(\.ledgerPalette) private var palette
     var label: String
     var icon: String
     var accent = false
@@ -114,9 +112,9 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .foregroundStyle(accent ? Ink.accent : Ink.main)
+                .foregroundStyle(accent ? palette.accent : Ink.main)
                 .frame(width: 44, height: 44)
-                .background(accent ? Ink.chip : (backed ? Ink.panel : .clear), in: Circle())
+                .background(accent ? palette.chip : (backed ? palette.panel : .clear), in: Circle())
                 .contentShape(Rectangle())
         }.accessibilityLabel(label).buttonStyle(Press())
     }
@@ -133,10 +131,11 @@ struct CategoryIcon: View {
 }
 
 struct Panel: ViewModifier {
+    @Environment(\.ledgerPalette) private var palette
     var padding: CGFloat
     func body(content: Content) -> some View {
         content.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Ink.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(palette.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
 
@@ -146,10 +145,15 @@ extension View {
         self.padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 24)
             .frame(maxWidth: 680).frame(maxWidth: .infinity)
     }
-    func sheetStyle() -> some View {
-        self.background(Ink.canvas.ignoresSafeArea())
+    func sheetStyle() -> some View { modifier(SheetStyle()) }
+}
+
+private struct SheetStyle: ViewModifier {
+    @Environment(\.ledgerPalette) private var palette
+    func body(content: Content) -> some View {
+        content.background(palette.canvas.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(Ink.canvas, for: .navigationBar)
+            .toolbarBackground(palette.canvas, for: .navigationBar)
             .presentationDragIndicator(.visible)
     }
 }
@@ -168,12 +172,13 @@ struct Message: View {
 }
 
 struct Empty: View {
+    @Environment(\.ledgerPalette) private var palette
     let symbol: String
     let title: String
     let text: String
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 30, weight: .medium)).foregroundStyle(Ink.accent)
+            Image(systemName: symbol).font(.system(size: 30, weight: .medium)).foregroundStyle(palette.accent)
                 .frame(height: 48).accessibilityHidden(true)
             Text(title).font(.headline)
             Text(text).font(.subheadline).foregroundStyle(Ink.sub).multilineTextAlignment(.center)
@@ -214,6 +219,7 @@ struct DemoTag: View {
 }
 
 struct JournalAddButton: View {
+    @Environment(\.ledgerPalette) private var palette
     let title: String
     let action: () -> Void
 
@@ -224,8 +230,8 @@ struct JournalAddButton: View {
                 Text(title).font(.subheadline.bold())
             }
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .foregroundStyle(.white).padding(.horizontal, 14).frame(minHeight: 36)
-            .background(Ink.button, in: Capsule())
+            .foregroundStyle(palette.buttonLabel).padding(.horizontal, 14).frame(minHeight: 36)
+            .background(palette.button, in: Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(Press()).accessibilityLabel(title)

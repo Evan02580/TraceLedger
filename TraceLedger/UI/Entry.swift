@@ -12,6 +12,7 @@ struct CaptureEntry: View {
 }
 
 struct ExpenseForm: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.modelContext) private var context
     @Environment(Locations.self) private var locations
@@ -280,7 +281,7 @@ struct ExpenseForm: View {
                         addingRefund = false
                         draft.refund = ""
                         focus = nil
-                    }.font(.subheadline.weight(.medium)).foregroundStyle(Ink.accent).frame(minHeight: 44)
+                    }.font(.subheadline.weight(.medium)).foregroundStyle(palette.accent).frame(minHeight: 44)
                 }
             }
             HStack(spacing: 8) {
@@ -290,7 +291,7 @@ struct ExpenseForm: View {
                         addingRefund = true
                         focus = .refund
                     }
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Ink.accent)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(palette.accent)
                     .dynamicTypeSize(...DynamicTypeSize.xLarge).fixedSize()
                     .frame(minHeight: 44).contentShape(Rectangle())
                 }
@@ -333,14 +334,14 @@ struct ExpenseForm: View {
                                 ...DynamicTypeSize.xxLarge
                             )
                             .frame(width: 34, height: 34)
-                            .background(chosen ? Ink.button : c.fill, in: Circle())
-                            .foregroundStyle(chosen ? Color.white : c.tint)
+                            .background(chosen ? palette.button : c.fill, in: Circle())
+                            .foregroundStyle(chosen ? palette.buttonLabel : c.tint)
                             .accessibilityHidden(true)
                             HStack(spacing: 1) {
                                 if chosen { Image(systemName: "checkmark").font(.caption2.bold()) }
                                 Text(c.rawValue)
                             }.font(.caption.weight(chosen ? .bold : .regular)).foregroundStyle(
-                                chosen ? Ink.accent : Ink.main)
+                                chosen ? palette.accent : Ink.main)
                         }.frame(maxWidth: .infinity, minHeight: 54).contentShape(Rectangle())
                     }.buttonStyle(Press()).accessibilityLabel(c.rawValue).accessibilityAddTraits(
                         chosen ? .isSelected : [])
@@ -371,7 +372,7 @@ struct ExpenseForm: View {
             Divider()
             HStack(spacing: 8) {
                 Image(systemName: "mappin.and.ellipse").dynamicTypeSize(...DynamicTypeSize.xxLarge).foregroundStyle(
-                    Ink.accent)
+                    palette.accent)
                 TextField("地点（选填）", text: $placeName)
                     .accessibilityLabel("消费地点").focused($focus, equals: .place).lineLimit(1).submitLabel(.done)
                 if draft.place != nil || !placeName.isEmpty {
@@ -394,7 +395,7 @@ struct ExpenseForm: View {
                     pickingPlace = true
                 } label: {
                     Label("选点", systemImage: "map")
-                        .font(.subheadline.weight(.medium)).foregroundStyle(Ink.accent)
+                        .font(.subheadline.weight(.medium)).foregroundStyle(palette.accent)
                         .padding(.horizontal, 10).frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }.fixedSize(horizontal: true, vertical: false)

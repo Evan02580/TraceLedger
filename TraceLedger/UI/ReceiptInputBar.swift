@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 struct ReceiptInputBar: View {
+    @Environment(\.ledgerPalette) private var palette
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     let isBusy: Bool
@@ -35,13 +36,13 @@ struct ReceiptInputBar: View {
             if !text.trimmed.isEmpty {
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 27))
-                        .foregroundStyle(Ink.accent).frame(width: 44, height: 48)
+                        .foregroundStyle(palette.accent).frame(width: 44, height: 48)
                 }.buttonStyle(Press()).accessibilityLabel("识别文字").accessibilityIdentifier("recognizeText")
             }
             Rectangle().fill(Ink.line).frame(width: 1, height: 22).accessibilityHidden(true)
             photoMenu.opacity(showProgress ? 0 : 1).overlay {
                 if showProgress {
-                    ProgressView().tint(Ink.accent)
+                    ProgressView().tint(palette.accent)
                         .accessibilityLabel(loading ? "正在读取照片" : "正在处理")
                 }
             }
@@ -55,7 +56,7 @@ struct ReceiptInputBar: View {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             showProgress = true
         }
-        .background(Ink.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(palette.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .photosPicker(isPresented: $showLibrary, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
@@ -125,7 +126,7 @@ struct ReceiptInputBar: View {
             }
         } label: {
             Image(systemName: "photo").font(.title3.weight(.medium))
-                .foregroundStyle(Ink.accent).frame(width: 48, height: 48).contentShape(Rectangle())
+                .foregroundStyle(palette.accent).frame(width: 48, height: 48).contentShape(Rectangle())
         }.accessibilityLabel("识别照片").accessibilityIdentifier("receiptPhoto")
     }
 

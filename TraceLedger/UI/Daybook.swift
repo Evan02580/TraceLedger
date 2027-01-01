@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct Daybook: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var textSize
     @Query private var bills: [Bill]
@@ -44,7 +45,7 @@ struct Daybook: View {
                                 Text(filter?.rawValue ?? "全部类别")
                                 Image(systemName: "chevron.down").font(.caption.bold())
                             }
-                            .font(.subheadline).foregroundStyle(filter == nil ? Ink.sub : Ink.accent)
+                            .font(.subheadline).foregroundStyle(filter == nil ? Ink.sub : palette.accent)
                             .frame(minHeight: 44)
                         }
                         .opacity(items.isEmpty ? 0 : 1)
@@ -68,6 +69,7 @@ struct Daybook: View {
 }
 
 private struct BillDayRows: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var textSize
     @Query private var items: [Bill]
@@ -102,7 +104,7 @@ private struct BillDayRows: View {
                         Button("试用示例账单") { state.open(.capture(.example)) }.frame(minHeight: 44)
                     }
                 }
-            }.font(.subheadline).foregroundStyle(Ink.accent)
+            }.font(.subheadline).foregroundStyle(palette.accent)
                 .frame(maxWidth: .infinity).padding(.vertical, 48)
         } else {
             BillList(items: visible, grouped: false)
@@ -112,6 +114,7 @@ private struct BillDayRows: View {
 }
 
 private struct PendingReceiptsRow: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Query(sort: \PendingReceipt.received, order: .reverse) private var items: [PendingReceipt]
 
@@ -151,9 +154,9 @@ private struct PendingReceiptsRow: View {
                     }
                 }
             }
-            .font(.subheadline).foregroundStyle(Ink.accent)
+            .font(.subheadline).foregroundStyle(palette.accent)
             .buttonStyle(Press()).padding(.horizontal, 14)
-            .background(Ink.panel, in: RoundedRectangle(cornerRadius: 14))
+            .background(palette.panel, in: RoundedRectangle(cornerRadius: 14))
             .padding(.top, 10)
         }
     }
@@ -164,6 +167,7 @@ private struct PendingReceiptsRow: View {
 }
 
 struct TotalCard: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -219,7 +223,7 @@ struct TotalCard: View {
         .padding(.horizontal, 18).padding(.top, 2).padding(.bottom, 20)
         .frame(maxWidth: .infinity, minHeight: widthClass == .regular ? 176 : 138, alignment: .topLeading)
         .background {
-            if let cover { PhotoBackdrop(choice: cover) } else if type < .xxLarge { River() } else { Ink.chip }
+            if let cover { PhotoBackdrop(choice: cover) } else if type < .xxLarge { River() } else { palette.chip }
         }
         .overlay(alignment: .topTrailing) {
             if !editingCover {
@@ -250,6 +254,7 @@ struct TotalCard: View {
 }
 
 struct BillList: View {
+    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     let items: [Bill]
     var grouped = true
@@ -274,7 +279,7 @@ struct BillList: View {
                 LazyVStack(spacing: 0) { rows }
             }
         }.padding(.horizontal, grouped ? 15 : 0)
-            .background(grouped ? Ink.panel : .clear, in: RoundedRectangle(cornerRadius: 18))
+            .background(grouped ? palette.panel : .clear, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private var rows: some View {

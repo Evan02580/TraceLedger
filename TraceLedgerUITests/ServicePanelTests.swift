@@ -13,8 +13,8 @@ final class ServicePanelTests: XCTestCase {
             let settings = app.buttons["设置"].firstMatch
             XCTAssertTrue(settings.waitForExistence(timeout: 6))
             settings.tap()
-            app.buttons["识别与地图服务"].firstMatch.tap()
-            XCTAssertTrue(app.navigationBars["识别与地图服务"].waitForExistence(timeout: 5))
+            app.buttons["服务配置"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["服务配置"].waitForExistence(timeout: 5))
         }
         openServices()
         let names = ["DeepSeek", "高德地图"]

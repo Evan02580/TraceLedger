@@ -39,6 +39,7 @@ struct ExportSelection: Equatable {
 
 /// Export and cleanup resolve year boundaries and linked locations through the same query.
 struct RecordsSheet: View {
+    @Environment(\.ledgerPalette) private var palette
     enum Action { case export, cleanup }
     private enum Period { case year, month, all, older, days }
     private struct Filter: Equatable {
@@ -126,7 +127,7 @@ struct RecordsSheet: View {
                 if let failure {
                     Section {
                         Text(failure).foregroundStyle(Ink.caution)
-                        Button("重新核对") { refresh() }.foregroundStyle(Ink.accent)
+                        Button("重新核对") { refresh() }.foregroundStyle(palette.accent)
                     }
                 }
                 actions
@@ -209,7 +210,7 @@ struct RecordsSheet: View {
                 tableRow(table, excel: excel)
             }
             if !excel && selection.scope == .bills {
-                Toggle("附带账单地点名称和时间", isOn: $selection.includePlaces).tint(Ink.positive)
+                Toggle("附带账单地点名称和时间", isOn: $selection.includePlaces).tint(palette.button)
             }
         } header: {
             Text("文件格式与内容")
@@ -233,7 +234,7 @@ struct RecordsSheet: View {
             selection.toggle(table)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: symbol).font(.title3).foregroundStyle(selected ? Ink.accent : Ink.sub)
+                Image(systemName: symbol).font(.title3).foregroundStyle(selected ? palette.accent : Ink.sub)
                 Text(table.rawValue)
                 Spacer(minLength: 4)
                 if let current {
@@ -288,7 +289,7 @@ struct RecordsSheet: View {
                     prepareExport()
                 } label: {
                     Label(action == .export ? exportTitle : "先备份为双表 Excel", systemImage: "square.and.arrow.up")
-                        .foregroundStyle(hasSelection ? Ink.accent : Ink.sub)
+                        .foregroundStyle(hasSelection ? palette.accent : Ink.sub)
                 }.disabled(!hasSelection)
             }
             if action == .cleanup || saved != nil {

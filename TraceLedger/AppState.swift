@@ -44,6 +44,22 @@ enum SectionTab: String, CaseIterable {
     }
 }
 
+enum SettingsPage: String, CaseIterable {
+    case services = "服务配置"
+    case appearance = "外观"
+    case shortcuts = "快捷指令配置"
+    case records = "数据与记录"
+
+    var symbol: String {
+        switch self {
+        case .services: "slider.horizontal.3"
+        case .appearance: "paintpalette"
+        case .shortcuts: "square.stack.3d.up"
+        case .records: "tray.full"
+        }
+    }
+}
+
 enum ReceiptInput {
     case select
     case image(Data)
@@ -64,7 +80,7 @@ enum Screen {
     case calendar, search, recap
     case sampling, recordPlace
     case visit(UUID)
-    case shortcuts, services, prompts, export, cover, transfer, cleanup
+    case prompts, export, cover, transfer, cleanup
     case category(Category, [Bill])
 }
 struct Modal: Identifiable {
@@ -91,6 +107,7 @@ final class AppState {
         didSet { journalWeekOffset = 0 }
     }
     var tab = SectionTab.ledger
+    var settingsPage: SettingsPage?
     var modal: Modal?
     var toast: String?
     var busy = false
@@ -104,6 +121,9 @@ final class AppState {
     }
     var appearance: LedgerAppearance = .system {
         didSet { appearance.store(in: preferences) }
+    }
+    var theme: LedgerTheme = .blue {
+        didSet { theme.store(in: preferences) }
     }
     var receiptPrompts = ReceiptPrompts() {
         didSet { receiptPrompts.store(in: preferences) }
@@ -127,6 +147,7 @@ final class AppState {
         let container = try? Ledger.container(memory: memory)
         self.container = container
         self.appearance = LedgerAppearance(preferences: preferences)
+        self.theme = LedgerTheme(preferences: preferences)
         self.receiptPrompts = ReceiptPrompts(preferences: preferences)
         self.masked = preferences?.bool(forKey: "hideAmounts") ?? false
         self.autoRecord = preferences?.bool(forKey: "autoRecord") ?? false
@@ -142,33 +163,40 @@ final class AppState {
                 }
                 if flags.contains("-report") { tab = .report }
                 if flags.contains("-settings") { tab = .settings }
+                if flags.contains("-shortcuts") {
+                    tab = .settings
+                    settingsPage = .shortcuts
+                }
                 if flags.contains("-capture") { open(.capture(.example)) }
                 if flags.contains("-automatic") {
                     tab = .places
                     open(.sampling)
                 }
-                if flags.contains("-shortcuts") { open(.shortcuts) }
                 if flags.contains("-manual") { open(.manual) }
                 if flags.contains("-cover") { open(.cover) }
                 if flags.contains("-import") || flags.contains("-previewImport") {
                     tab = .settings
+                    settingsPage = .records
                     open(.transfer)
                 }
                 if flags.contains("-input") { open(.capture(.select)) }
                 if flags.contains("-services") {
                     tab = .settings
-                    open(.services)
+                    settingsPage = .services
                 }
                 if flags.contains("-prompts") {
                     tab = .settings
+                    settingsPage = .services
                     open(.prompts)
                 }
                 if flags.contains("-export") {
                     tab = .settings
+                    settingsPage = .records
                     open(.export)
                 }
                 if flags.contains("-cleanup") {
                     tab = .settings
+                    settingsPage = .records
                     open(.cleanup)
                 }
             }

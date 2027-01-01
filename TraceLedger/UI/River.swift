@@ -1,21 +1,44 @@
 import SwiftUI
 
+extension LedgerTheme {
+    /// Map the original blue tones onto a three-stop gradient, keeping the depth of the skyline.
+    func coverColor(_ rgb: UInt32) -> Color {
+        let gradient: (shadow: Color, midtone: Color, highlight: Color)
+        switch self {
+        case .blue: return Color(rgb)
+        case .green: gradient = (Color(0x02110F), Color(0x229477), Color(0xF7FFFC))
+        case .yellow: gradient = (Color(0x160E05), Color(0xB77C0A), Color(0xFFFDEF))
+        case .pink: gradient = (Color(0x190914), Color(0xBD5A89), Color(0xFFFAFC))
+        case .gray: gradient = (Color(0x080A0D), Color(0x76808C), Color(0xFFFFFF))
+        }
+        let r = Double(rgb >> 16 & 255)
+        let g = Double(rgb >> 8 & 255)
+        let b = Double(rgb & 255)
+        let tone = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+        return tone < 0.5
+            ? gradient.shadow.mix(with: gradient.midtone, by: tone * 2)
+            : gradient.midtone.mix(with: gradient.highlight, by: tone * 2 - 1)
+    }
+}
+
 /// An original riverfront for the daily total. The backdrop never encodes real locations.
 struct River: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.ledgerTheme) private var theme
     var body: some View {
         let night = scheme == .dark
-        Canvas { context, size in
+        Canvas { [theme] context, size in
             func paint(_ light: UInt32, _ dark: UInt32) -> Color { Color(night ? dark : light) }
-            let sky = paint(0xE6F1FF, 0x192E5B)
-            let blue = paint(0xB9DBFF, 0x243370)
-            let cloud = paint(0xFFFFFF, 0x8DA6E3)
-            let mist = paint(0xF3FAFF, 0x303D76)
-            let far = paint(0xB1D4FC, 0x3D548C)
-            let medium = paint(0x7FB2ED, 0x344974)
-            let near = paint(0x578DD2, 0x172F59)
-            let deep = paint(0x21529D, 0x0B1D41)
-            let trim = paint(0x386AB1, 0x748FD1)
+            func shade(_ light: UInt32, _ dark: UInt32) -> Color { theme.coverColor(night ? dark : light) }
+            let sky = shade(0xE6F1FF, 0x192E5B)
+            let zenith = shade(0xB9DBFF, 0x243370)
+            let cloud = shade(0xFFFFFF, 0x8DA6E3)
+            let mist = shade(0xF3FAFF, 0x303D76)
+            let far = shade(0xB1D4FC, 0x3D548C)
+            let medium = shade(0x7FB2ED, 0x344974)
+            let near = shade(0x578DD2, 0x172F59)
+            let deep = shade(0x21529D, 0x0B1D41)
+            let trim = shade(0x386AB1, 0x748FD1)
             let light = paint(0xFFFFFF, 0xFFCC87)
             // Extend the sky on wide screens without stretching the wheel or the boat.
             let scale = size.height / 182
@@ -48,10 +71,10 @@ struct River: View {
                     Path(CGRect(x: 0, y: y, width: 360, height: h)),
                     with: .linearGradient(Gradient(colors: colors), startPoint: p(290, y), endPoint: p(290, y + h)))
             }
-            gradient(0, 182, [blue, sky, mist])
-            oval(232, 62, 20, paint(0xFFDC9C, 0xFFEAAC))
+            gradient(0, 182, [zenith, sky, mist])
+            oval(232, 62, 20, paint(theme == .yellow ? 0xFFB34F : 0xFFDC9C, 0xFFEAAC))
             if night {
-                oval(226, 56, 17, paint(0x212F60, 0x222F60))
+                oval(226, 56, 17, theme.coverColor(0x222F60))
                 for i in 0..<25 {
                     oval(
                         150 + Double((i * 63) % 209), 6 + Double((i * 23) % 70), i % 5 == 0 ? 0.85 : 0.4,
@@ -121,12 +144,13 @@ struct River: View {
                 let a = (0...100).map { wheel(2 * Double.pi * Double($0) / 100, radius) }
                 line(a, trim, radius == r ? 1.4 : 0.8)
             }
+            let cabin = night ? Color(0xFFD289) : theme.coverColor(0x3B69AE)
             for i in 0..<28 {
                 let angle = 2 * Double.pi * Double(i) / 28
                 let end = wheel(angle, r - 2.4)
                 line([p(cx - 3, cy), end, p(cx + 3, cy)], trim.opacity(0.56), 0.55)
                 let gondola = wheel(angle, r + 1.35)
-                rect(gondola.x - 1.9, gondola.y - 1.4, 3.8, 3.1, paint(0x3B69AE, 0xFFD289), 1.1)
+                rect(gondola.x - 1.9, gondola.y - 1.4, 3.8, 3.1, cabin, 1.1)
             }
             for x in [268.0, 305.0, 258.5, 314.5] {
                 line([p(x, 137), p(cx, cy)], deep, 2.9)
@@ -134,7 +158,7 @@ struct River: View {
             }
             oval(cx, cy, 4.1, deep)
             oval(cx, cy, 1.7, light)
-            gradient(136, 46, [paint(0xA7D7FD, 0x354D80), paint(0x76AAEB, 0x1B3365)])
+            gradient(136, 46, [shade(0xA7D7FD, 0x354D80), shade(0x76AAEB, 0x1B3365)])
             for i in 0..<39 {
                 let x = Double((i * 73) % 359)
                 let y = 139 + Double((i * 13) % 40)

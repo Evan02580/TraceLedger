@@ -15,7 +15,8 @@ struct TraceLedgerApp: App {
                     .environment(state)
                     .environment(locations)
                     .environment(\.locale, Locale(identifier: "zh_CN"))
-                    .tint(Ink.accent)
+                    .environment(\.ledgerTheme, state.theme)
+                    .tint(state.theme.palette.accent)
                     .foregroundStyle(Ink.main)
                     .preferredColorScheme(state.appearance.colorScheme)
             } else {
@@ -29,6 +30,7 @@ struct TraceLedgerApp: App {
 
 struct JournalHome: View {
     @Environment(AppState.self) private var state
+    @Environment(\.ledgerPalette) private var palette
     @Environment(\.scenePhase) var phase
     @Environment(\.horizontalSizeClass) private var contentWidth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,7 +50,7 @@ struct JournalHome: View {
                         case .settings: Settings()
                         }
                     }
-                    .background(Ink.page.ignoresSafeArea())
+                    .background(palette.page.ignoresSafeArea())
                     .toolbar(.hidden, for: .navigationBar)
                     .overlay(alignment: .bottom) {
                         if tab == state.tab, state.modal == nil { UndoRecordBanner() }
@@ -65,7 +67,7 @@ struct JournalHome: View {
             if let toast = state.toast {
                 Text(toast).font(.subheadline.bold()).multilineTextAlignment(.center)
                     .padding(.horizontal, 18).padding(.vertical, 12)
-                    .foregroundStyle(Ink.panel).background(Ink.main, in: Capsule())
+                    .foregroundStyle(palette.panel).background(Ink.main, in: Capsule())
                     .padding(.top, 8).allowsHitTesting(false).transition(.opacity)
             }
         }
@@ -97,8 +99,6 @@ struct JournalHome: View {
                     PlacePicker(initial: nil, independent: true) { point in
                         try state.saveManualVisit(point)
                     }
-                case .shortcuts: Integrations()
-                case .services: ServiceSettings()
                 case .prompts: ReceiptPromptEditor(initial: state.receiptPrompts)
                 case .export: RecordsSheet(action: .export)
                 case .cleanup: RecordsSheet(action: .cleanup)
@@ -107,7 +107,7 @@ struct JournalHome: View {
                 case .category(let c, let rows): Browse(category: c, ids: Set(rows.map(\.id)))
                 }
             }
-            .tint(Ink.accent).foregroundStyle(Ink.main)
+            .tint(palette.accent).foregroundStyle(Ink.main)
             .preferredColorScheme(state.appearance.colorScheme)
             .overlay(alignment: .bottom) {
                 switch modal.screen {

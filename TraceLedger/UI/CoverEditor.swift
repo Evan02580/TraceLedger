@@ -4,9 +4,10 @@ import SwiftUI
 struct PhotoBackdrop: View {
     let choice: CoverChoice
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.ledgerTheme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
-        let wash = scheme == .dark ? Color(0x122443) : Color(0xEAF3FF)
+        let wash = theme.coverColor(scheme == .dark ? 0x122443 : 0xEAF3FF)
         let crop = choice.file.crop
         GeometryReader { proxy in
             let card = proxy.size

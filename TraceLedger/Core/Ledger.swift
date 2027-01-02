@@ -128,16 +128,35 @@ extension String {
 }
 
 extension Date {
+    // Configure formatters once and never mutate them after publishing to the cache.
+    private static let labelFormatters: NSCache<NSString, DateFormatter> = {
+        let cache = NSCache<NSString, DateFormatter>()
+        cache.countLimit = 48
+        return cache
+    }()
+
     func label(_ format: String) -> String {
+        let zone = TimeZone.current
+        let key = "\(zone.identifier)|\(format)" as NSString
+        if let cached = Self.labelFormatters.object(forKey: key) {
+            return cached.string(from: self)
+        }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = zone
         formatter.dateFormat = format
+        Self.labelFormatters.setObject(formatter, forKey: key)
         return formatter.string(from: self)
     }
     func addingDays(_ days: Int) -> Date { Calendar.current.date(byAdding: .day, value: days, to: self) ?? self }
     func sameDay(_ other: Date) -> Bool { Calendar.current.isDate(self, inSameDayAs: other) }
     func sameMonth(_ other: Date) -> Bool { Calendar.current.isDate(self, equalTo: other, toGranularity: .month) }
+    var weekStart: Date {
+        let calendar = Calendar.current
+        let offset = (calendar.component(.weekday, from: self) + 5) % 7
+        return calendar.startOfDay(for: addingDays(-offset))
+    }
     var week: [Date] {
         let offset = (Calendar.current.component(.weekday, from: self) + 5) % 7
         return (0..<7).map { addingDays($0 - offset) }

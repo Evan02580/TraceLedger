@@ -53,7 +53,22 @@ final class HistoryTests: XCTestCase {
             try Ledger.save(.init(product: "商户 \(n)", amount: "1.50", time: time), in: context)
         }
         XCTAssertEqual(try context.fetch(History.visits(on: start)).map(\.title), ["地点 3", "地点 2"])
+        let window = try context.fetch(History.visits(around: start))
+        XCTAssertEqual(window.count, 4)
+        XCTAssertEqual(VisitTimeline(window, on: start.addingDays(-1)).visits.map(\.title), ["地点 1"])
+        XCTAssertEqual(VisitTimeline(window, on: start).visits.map(\.title), ["地点 3", "地点 2"])
+        XCTAssertEqual(VisitTimeline(window, on: start.addingDays(1)).visits.map(\.title), ["地点 4"])
         XCTAssertEqual(try context.fetch(History.bills(inMonthOf: start)).map(\.product), ["商户 4", "商户 3", "商户 2"])
+        let month = try context.fetch(History.bills(inMonthOf: start))
+        let firstDay = JournalBills(month: month, day: start)
+        XCTAssertEqual(firstDay.items.map(\.product), ["商户 3", "商户 2"])
+        XCTAssertEqual(firstDay.total, 300)
+        XCTAssertEqual(firstDay.monthTotal, 450)
+        XCTAssertEqual(firstDay.neighbors(on: start.addingDays(1)).map(\.product), ["商户 4"])
+        let secondDay = JournalBills(month: month, day: start.addingDays(1))
+        XCTAssertEqual(secondDay.neighbors(on: start).map(\.id), firstDay.items.map(\.id))
+        XCTAssertEqual(secondDay.total, 150)
+        XCTAssertTrue(secondDay.neighbors(on: start.addingDays(2)).isEmpty)
         XCTAssertEqual(
             try context.fetch(History.bills(inMonthOf: start, includeWeek: true)).map(\.product),
             ["商户 4", "商户 3", "商户 2", "商户 1"])

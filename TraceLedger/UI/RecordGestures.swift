@@ -7,15 +7,19 @@ enum JournalTarget: Hashable {
     case row(UUID)
     case day
 
-    static func hit(_ start: CGPoint, bounds: [JournalTarget: CGRect]) -> Self {
+    static func hit(_ start: CGPoint, bounds: [JournalTarget: CGRect], trailingOnly: Bool = true) -> Self {
         // A scrolled-off row may still report a frame underneath the fixed heading.
         for target in [Self.heading, .week] {
             if let frame = bounds[target], start.y >= frame.minY, start.y <= frame.maxY { return target }
         }
         for (region, frame) in bounds {
             guard case .row = region else { continue }
-            // The strip around the separator belongs to day navigation, never deletion.
-            if frame.insetBy(dx: 0, dy: min(9, max(0, (frame.height - 44) / 2))).contains(start) {
+            // On a day page, only the right third of the row can start a deletion.
+            // Use the full row (including the timeline rail), independent of reveal width.
+            if trailingOnly {
+                let edge = frame.minX + frame.width * 2 / 3
+                if start.x >= edge, abs(start.y - frame.midY) <= 22, frame.contains(start) { return region }
+            } else if frame.insetBy(dx: 0, dy: min(9, max(0, (frame.height - 44) / 2))).contains(start) {
                 return region
             }
         }
@@ -47,7 +51,9 @@ final class JournalSlide {
     private(set) var translation: CGFloat = 0
     private(set) var settling = false
     private(set) var amountOpacity = 1.0
-    private var revision = 0
+    @ObservationIgnored private(set) var source: Date?
+    @ObservationIgnored private var destination = 0
+    @ObservationIgnored private var revision = 0
 
     var browsingWeek: Bool { abs(step) == 7 }
     var dayStep: Int { browsingWeek ? 0 : step }
@@ -76,7 +82,8 @@ final class JournalSlide {
         switch drag {
         case .moving(let direction, let distance):
             guard !reduceMotion else { return }
-            step = direction
+            source = day
+            if step != direction { step = direction }
             translation = direction == 0 ? 0 : max(-width, min(width, distance))
         case .finish(let destination):
             if reduceMotion {
@@ -86,26 +93,56 @@ final class JournalSlide {
             }
             guard step != 0 else { return }
             let advance = destination == step
+            self.destination = advance ? destination : 0
             let landing: CGFloat = advance ? (step > 0 ? -width : width) : 0
             let token = revision
             settling = true
-            withAnimation(.easeOut(duration: advance ? 0.23 : 0.18), completionCriteria: .logicallyComplete) {
+            withAnimation(.easeOut(duration: advance ? 0.20 : 0.16), completionCriteria: .logicallyComplete) {
                 translation = landing
                 if advance && !browsingWeek { amountOpacity = 0 }
             } completion: {
-                guard self.settling, self.revision == token else { return }
-                if advance, state.day == day { self.commit(destination, from: day, state: state) }
-                self.reset(fadeIn: advance)
+                guard self.revision == token else { return }
+                self.finishLanding(in: state)
             }
+        }
+    }
+
+    // A second pan can start before the previous animation completes. Resolve the
+    // old selection once, so the new drag is relative to the page the user reached.
+    func finishLanding(in state: AppState, interrupted: Bool = false) {
+        guard settling else { return }
+        let advance = destination != 0 && source == state.day
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = interrupted
+        withTransaction(transaction) {
+            if advance { commit(destination, from: state.day, state: state) }
+            reset(fadeIn: advance && !interrupted)
         }
     }
 
     func reset(fadeIn: Bool = false) {
         revision &+= 1
+        source = nil
+        destination = 0
         step = 0
         translation = 0
         settling = false
         withAnimation(fadeIn ? .easeOut(duration: 0.18) : nil) { amountOpacity = 1 }
+    }
+}
+
+struct JournalAmountFade: ViewModifier {
+    let slide: JournalSlide?
+    func body(content: Content) -> some View {
+        content.opacity(slide?.amountOpacity ?? 1)
+    }
+}
+
+private struct JournalRowOffset: ViewModifier {
+    let slide: JournalSlide
+    func body(content: Content) -> some View {
+        content.offset(x: slide.dayStep == 0 ? 0 : slide.translation)
+            .allowsHitTesting(!slide.settling)
     }
 }
 
@@ -115,21 +152,21 @@ struct SlidingJournalRows<Rows: View>: View {
     @ViewBuilder let rows: (Date, Bool) -> Rows
 
     var body: some View {
+        let step = slide.dayStep
+        let dates = step == 0 ? [day] : [day, day.addingDays(step)].sorted()
         ZStack(alignment: .topLeading) {
-            rows(day, true)
-                .id(day)
-                .offset(x: slide.browsingWeek ? 0 : slide.translation)
-            if !slide.browsingWeek && slide.step != 0 {
-                rows(day.addingDays(slide.step), false)
-                    .id(slide.step)
-                    .offset(x: slide.translation + (slide.step > 0 ? slide.width : -slide.width))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            ForEach(dates, id: \.self) { date in
+                let current = date == day
+                rows(date, current)
+                    .environment(\.trackJournalRows, step == 0)
+                    .offset(x: current ? 0 : step > 0 ? slide.width : -slide.width)
+                    .allowsHitTesting(current)
+                    .accessibilityHidden(!current)
             }
         }
+        .modifier(JournalRowOffset(slide: slide))
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .clipped()
-        .allowsHitTesting(!slide.settling)
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: { width in
@@ -218,21 +255,30 @@ private struct RowActions {
 
 extension EnvironmentValues {
     @Entry fileprivate var rowActions = RowActions()
+    @Entry fileprivate var trackJournalRows = true
 }
 
-extension View {
-    func swipeRegion(_ target: JournalTarget) -> some View {
-        background {
+private struct SwipeRegion: View {
+    @Environment(\.trackJournalRows) private var tracking
+    let target: JournalTarget
+    var body: some View {
+        // During a page drag neither list can start a deletion. Avoid publishing
+        // a dictionary of moving hit rectangles on every frame.
+        if tracking {
             GeometryReader { geo in
                 Color.clear.preference(
                     key: JournalBounds.self, value: [target: geo.frame(in: .named("journalSwipe"))])
             }
         }
     }
+}
 
-    func deletableRow(_ id: UUID) -> some View {
-        modifier(RecordRow(id: id)).swipeRegion(.row(id))
+extension View {
+    func swipeRegion(_ target: JournalTarget) -> some View {
+        background { SwipeRegion(target: target) }
     }
+
+    func deletableRow(_ id: UUID) -> some View { modifier(RecordRow(id: id)) }
 
     func journalSwipes(rows: [UUID] = [], remove: @escaping (UUID) -> Void) -> some View {
         modifier(JournalSwipes(slide: nil, day: nil, rows: rows, remove: remove))
@@ -326,8 +372,12 @@ private struct JournalSwipes: ViewModifier {
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting || phase == .decelerating { cancel() }
             }
-            .onChange(of: day) { _, _ in cancel() }
-            .onChange(of: rows) { _, _ in cancel() }
+            .onChange(of: day) { _, value in
+                if slide?.source != value { cancel() }
+            }
+            .onChange(of: rows) { _, _ in
+                if reveal.id != nil { close() }
+            }
             .onDisappear { cancel() }
     }
 
@@ -342,8 +392,7 @@ private struct JournalSwipes: ViewModifier {
     }
 
     private func pageDrag(_ drag: JournalPageDrag) {
-        guard let slide, let day else { return }
-        slide.move(drag, from: day, state: state, reduceMotion: reduce)
+        slide?.move(drag, from: state.day, state: state, reduceMotion: reduce)
     }
 
     private func delete(_ id: UUID) {
@@ -354,8 +403,10 @@ private struct JournalSwipes: ViewModifier {
     private func move(_ phase: UIGestureRecognizer.State, _ start: CGPoint, _ dx: CGFloat) {
         switch phase {
         case .began:
-            guard slide?.settling != true else { return }
-            let hit = JournalTarget.hit(start, bounds: regions)
+            let landing = slide?.dayStep != 0 && slide?.settling == true
+            slide?.finishLanding(in: state, interrupted: true)
+            var hit = JournalTarget.hit(start, bounds: regions, trailingOnly: slide != nil)
+            if landing, case .row = hit { hit = .day }
             target = hit
             // A row owns only leftward pans on day pages. Other lists use right swipes to close.
             if case .row(let id) = hit, slide == nil || dx < 0 {

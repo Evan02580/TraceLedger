@@ -91,6 +91,38 @@ private struct ReportPager: View {
     }
 }
 
+private struct BillSearchField: View {
+    @State private var input = ""
+    @Binding var term: String
+    var focus: FocusState<Bool>.Binding
+    let largeLedger: Bool
+
+    var body: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(Ink.sub)
+            TextField("商户、类别、地点或金额", text: $input).submitLabel(.search).focused(focus)
+                .accessibilityLabel("搜索账单")
+                .onSubmit { term = input }
+            if !input.isEmpty {
+                Button {
+                    input = ""
+                    term = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                }.accessibilityLabel("清除搜索")
+            }
+        }.frame(minHeight: 46).padding(.horizontal, 14).panel(0)
+            .task(id: input) {
+                guard input != term else { return }
+                // Coalesce rapid keystrokes before scanning a large history. Clearing and submitting are immediate.
+                if largeLedger && !input.isEmpty {
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                }
+                if !Task.isCancelled && term != input { term = input }
+            }
+    }
+}
+
 struct Browse: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
@@ -103,25 +135,17 @@ struct Browse: View {
     var ids: Set<UUID>?
     var body: some View {
         let search = BillSearch(term)
-        let filtered = bills.filter { bill in
-            (ids?.contains(bill.id) ?? true) && (category == nil || category == bill.category)
-                && search.matches(bill)
-        }
+        let filtered =
+            term.isEmpty && ids == nil && category == nil
+            ? bills
+            : bills.filter { bill in
+                (ids?.contains(bill.id) ?? true) && (category == nil || category == bill.category)
+                    && search.matches(bill)
+            }
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    HStack {
-                        Image(systemName: "magnifyingglass").foregroundStyle(Ink.sub)
-                        TextField("商户、类别、地点或金额", text: $term).submitLabel(.search).focused($searching)
-                            .accessibilityLabel("搜索账单")
-                        if !term.isEmpty {
-                            Button {
-                                term = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                            }.accessibilityLabel("清除搜索")
-                        }
-                    }.frame(minHeight: 46).padding(.horizontal, 14).panel(0)
+                    BillSearchField(term: $term, focus: $searching, largeLedger: bills.count > 150)
                     if filtered.isEmpty {
                         Empty(symbol: "magnifyingglass", title: "没有找到账单", text: "试试其他关键词，或换个日期。")
                     } else {
@@ -290,13 +314,11 @@ private struct ReportPeriodPicker: View {
                     if dates.isEmpty {
                         Text("暂无账单").foregroundStyle(Ink.sub).frame(height: height)
                     }
-                    ForEach(dates, id: \.self) { date in
+                    ForEach(dates, id: \.start) { entry in
+                        let date = entry.start
                         let selected = period.contains(selection, in: date)
                         Button {
-                            if !selected {
-                                selection =
-                                    bills.first { period.contains($0.occurredAt, in: date) }?.occurredAt ?? date
-                            }
+                            if !selected { selection = entry.selection }
                             dismiss()
                         } label: {
                             HStack(spacing: 8) {

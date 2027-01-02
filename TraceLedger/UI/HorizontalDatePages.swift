@@ -2,43 +2,64 @@ import SwiftUI
 
 /// Keep a complete swipe that starts during another page's landing. Resolve its
 /// neighbors only when it reaches the front, after the selected date changes.
-struct DatePageSwipes {
-    struct Swipe {
+@MainActor @Observable
+final class DatePageSwipes {
+    @MainActor @Observable
+    final class Swipe {
         let id = UUID()
-        var dx: CGFloat = 0
+        @ObservationIgnored private(set) var dx: CGFloat = 0
+        private var direction = 0
         var translation: CGFloat = 0
         var released = false
         var advance = false
 
-        func target(previous: Date?, next: Date?) -> Date? {
-            dx == 0 ? nil : dx > 0 ? previous : next
-        }
-    }
-
-    private var pending: [Swipe] = []
-    var current: Swipe? { pending.first }
-    var releasedID: UUID? { current?.released == true ? current?.id : nil }
-
-    mutating func pan(_ phase: UIGestureRecognizer.State, dx: CGFloat) {
-        if phase == .began { pending.append(Swipe()) }
-        guard let index = pending.indices.last, !pending[index].released else { return }
-        if phase == .began || phase == .changed {
+        func move(to dx: CGFloat, visible: Bool) {
             // While queued, count finger travel toward the threshold only. Catching up
             // on that distance in one frame would make the next page jump.
-            if index == 0 {
-                let moved = pending[index].translation + (dx - pending[index].dx)
-                pending[index].translation = min(max(0, dx), max(min(0, dx), moved))
+            if visible {
+                let moved = translation + (dx - self.dx)
+                translation = min(max(0, dx), max(min(0, dx), moved))
             }
-            pending[index].dx = dx
-        } else {
-            pending[index].released = true
-            pending[index].advance = phase == .ended && abs(dx) >= 46 && dx.sign == pending[index].dx.sign
+            self.dx = dx
+            let sign = dx == 0 ? 0 : dx > 0 ? 1 : -1
+            if sign != direction { direction = sign }
+        }
+
+        func target(previous: Date?, next: Date?) -> Date? {
+            direction == 0 ? nil : direction > 0 ? previous : next
         }
     }
 
-    mutating func finish(_ id: UUID) {
+    private(set) var current: Swipe?
+    @ObservationIgnored private var queued: [Swipe] = []
+    var releasedID: UUID? { current?.released == true ? current?.id : nil }
+
+    func pan(_ phase: UIGestureRecognizer.State, dx: CGFloat) {
+        if phase == .began {
+            if current == nil { current = Swipe() } else { queued.append(Swipe()) }
+        }
+        guard let swipe = queued.last ?? current, !swipe.released else { return }
+        if phase == .began || phase == .changed {
+            swipe.move(to: dx, visible: queued.isEmpty)
+        } else {
+            swipe.advance = phase == .ended && abs(dx) >= 46 && dx.sign == swipe.dx.sign
+            swipe.released = true
+        }
+    }
+
+    func finish(_ id: UUID) {
         guard id == releasedID else { return }
-        pending.removeFirst()
+        current = queued.isEmpty ? nil : queued.removeFirst()
+    }
+}
+
+/// Observe movement here so a pan sample only translates the existing pair of pages.
+private struct DatePageOffset: ViewModifier {
+    let swipe: DatePageSwipes.Swipe?
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(x: min(width, max(-width, swipe?.translation ?? 0)))
     }
 }
 
@@ -54,7 +75,6 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
 
     @State private var width: CGFloat = 0
     @State private var swipes = DatePageSwipes()
-    @State private var landing: CGFloat?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,18 +117,17 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
 
     private var pages: some View {
         let preview = reduceMotion ? nil : target
-        let drag = swipes.current?.translation ?? 0
-        let translation = preview == nil ? 0 : landing ?? min(width, max(-width, drag))
         return ZStack(alignment: .topLeading) {
             ForEach([selection, preview].compactMap { $0 }.sorted(), id: \.self) { date in
                 let current = date == selection
                 let origin: CGFloat = current ? 0 : date < selection ? -width : width
                 page(date, current && swipes.current == nil)
-                    .offset(x: origin + translation)
+                    .offset(x: origin)
                     .allowsHitTesting(current && swipes.current == nil)
                     .accessibilityHidden(!current)
             }
         }
+        .modifier(DatePageOffset(swipe: preview == nil ? nil : swipes.current, width: width))
     }
 
     private func settle(_ id: UUID) {
@@ -123,7 +142,6 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
             withTransaction(transaction) {
                 if selection == source, let destination { selection = destination }
                 swipes.finish(id)
-                landing = nil
             }
         }
         guard !reduceMotion, target != nil else {
@@ -132,7 +150,7 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
         }
         // Move the two existing pages as one. Never animate the date binding, header or query.
         withAnimation(.easeOut(duration: destination == nil ? 0.16 : 0.21), completionCriteria: .removed) {
-            landing = destination == nil ? 0 : swipe.dx > 0 ? width : -width
+            swipe.translation = destination == nil ? 0 : swipe.dx > 0 ? width : -width
         } completion: {
             finish()
         }
@@ -140,6 +158,5 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
 
     private func reset() {
         swipes = DatePageSwipes()
-        landing = nil
     }
 }

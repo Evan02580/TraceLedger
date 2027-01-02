@@ -5,21 +5,23 @@ import SwiftUI
 struct Footprints: View {
     @Environment(AppState.self) private var state
     @Environment(\.modelContext) private var context
-    @Query private var items: [Visit]
+    @Query private var nearbyDays: [Visit]
     @State private var expanded = false
     @State private var slide = JournalSlide()
 
     init(day: Date) {
-        _items = Query(History.visits(on: day))
+        _nearbyDays = Query(History.visits(around: day))
     }
 
     var body: some View {
         let day = state.day
-        let timeline = VisitTimeline(items)
+        let timeline = VisitTimeline(nearbyDays, on: day)
+        let items = timeline.visits
         JournalPage(day: day, slide: slide) {
             IconButton("一天回顾", "clock") { state.open(.recap) }
         } content: {
-            VisitMap(pins: timeline.pins, open: { state.open(.visit($0)) })
+            VisitMap(pins: timeline.pins, opensDetails: true)
+                .equatable()
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     Color.clear.frame(height: 50).allowsHitTesting(false)
                 }
@@ -41,14 +43,10 @@ struct Footprints: View {
                 Text("位置记录").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("\(items.count) 条记录").font(.subheadline).foregroundStyle(Ink.sub)
-                    .opacity(slide.amountOpacity)
+                    .modifier(JournalAmountFade(slide: slide))
             }.frame(minHeight: 44).padding(.top, 8)
             SlidingJournalRows(slide: slide, day: day) { date, isCurrent in
-                if isCurrent {
-                    VisitDayRows(timeline: timeline)
-                } else {
-                    AdjacentVisits(day: date)
-                }
+                VisitDayRows(timeline: isCurrent ? timeline : VisitTimeline(nearbyDays, on: date))
             }
         }
         .journalPaging(slide: slide, day: day, rows: items.map(\.id)) { id in
@@ -59,7 +57,7 @@ struct Footprints: View {
         }
         .sheet(isPresented: $expanded) {
             NavigationStack {
-                VisitMap(pins: timeline.pins, open: nil).ignoresSafeArea(edges: .bottom).navigationTitle("当天足迹")
+                VisitMap(pins: timeline.pins).ignoresSafeArea(edges: .bottom).navigationTitle("当天足迹")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { expanded = false } } }
             }
@@ -67,17 +65,7 @@ struct Footprints: View {
     }
 }
 
-private struct AdjacentVisits: View {
-    @Query private var items: [Visit]
-
-    init(day: Date) {
-        _items = Query(History.visits(on: day))
-    }
-
-    var body: some View { VisitDayRows(timeline: VisitTimeline(items)) }
-}
-
-struct VisitPin: Identifiable {
+struct VisitPin: Identifiable, Equatable {
     let id: UUID
     let point: Point
     let number: Int?
@@ -85,11 +73,12 @@ struct VisitPin: Identifiable {
     let isBill: Bool
 
     init?(_ visit: Visit, number: Int? = nil) {
-        guard let point = visit.place.device, point.valid else { return nil }
+        let place = visit.place
+        guard let point = place.device, point.valid else { return nil }
         self.point = point
         self.number = number
         id = visit.id
-        label = visit.observedAt.label("HH:mm") + " " + visit.place.displayName
+        label = place.observedAt.label("HH:mm") + " " + place.displayName
         isBill = visit.bill != nil
     }
 }
@@ -98,6 +87,16 @@ struct VisitTimeline {
     let visits: [Visit]
     private(set) var pins: [VisitPin] = []
     private(set) var numbers: [UUID: Int] = [:]
+
+    init(_ window: [Visit], on day: Date) {
+        let start = Calendar.current.startOfDay(for: day)
+        let end = start.addingDays(1)
+        self.init(
+            window.filter {
+                let time = $0.observedAt
+                return time >= start && time < end
+            })
+    }
 
     init(_ items: [Visit]) {
         // Keep the newest record first in the list. Map numbers start with the first fix of the day.
@@ -139,17 +138,23 @@ private struct VisitDayRows: View {
     }
 }
 
-private struct VisitMap: View {
+private struct VisitMap: View, Equatable {
     @Environment(Locations.self) private var locations
+    @Environment(AppState.self) private var state
     let pins: [VisitPin]
-    let open: ((UUID) -> Void)?
+    var opensDetails = false
     @State private var camera: MapCameraPosition = .automatic
     @State private var offsets: [Point: CGFloat] = [:]
 
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.opensDetails == rhs.opensDetails && lhs.pins == rhs.pins
+    }
+
     var body: some View {
         let groups = Dictionary(grouping: pins, by: \.point)
+        let points = pins.map(\.point)
         MapReader { proxy in
-            Map(position: $camera, interactionModes: open == nil ? .all : []) {
+            Map(position: $camera, interactionModes: opensDetails ? [] : .all) {
                 ForEach(pins) { pin in
                     if let group = groups[pin.point], group.first?.id == pin.id {
                         Annotation(
@@ -164,7 +169,7 @@ private struct VisitMap: View {
                 .standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false)
             )
             .mapControls {
-                if open == nil {
+                if !opensDetails {
                     MapScaleView()
                     MapCompass()
                 }
@@ -172,10 +177,10 @@ private struct VisitMap: View {
             .onMapCameraChange(frequency: .onEnd) { _ in
                 arrange(groups, proxy: proxy)
             }
-            .onChange(of: pins.map(\.point)) { _, _ in arrange(groups, proxy: proxy) }
+            .onChange(of: points) { _, _ in arrange(groups, proxy: proxy) }
         }
         .accessibilityLabel("当天地点地图，共 \(pins.count) 个定位点")
-        .onChange(of: pins.map(\.point), initial: true) { _, _ in fit() }
+        .onChange(of: points, initial: true) { _, _ in fit() }
         .onChange(of: locations.mapDatum) { _, _ in fit() }
     }
 
@@ -218,10 +223,10 @@ private struct VisitMap: View {
             numbers.count > 3
             ? numbers.prefix(2).joined(separator: "·") + " +\(numbers.count - 2)" : numbers.joined(separator: "·")
         let badge = PinBadge(text: label, isBill: pin.isBill, shift: offsets[pin.point] ?? 0)
-        if let open {
+        if opensDetails {
             if group.count == 1 {
                 Button {
-                    open(pin.id)
+                    state.open(.visit(pin.id))
                 } label: {
                     badge
                 }
@@ -229,7 +234,7 @@ private struct VisitMap: View {
             } else {
                 Menu {
                     ForEach(group) { item in
-                        Button("\(item.number ?? 0) · \(item.label)") { open(item.id) }
+                        Button("\(item.number ?? 0) · \(item.label)") { state.open(.visit(item.id)) }
                     }
                 } label: {
                     badge
@@ -389,6 +394,16 @@ struct VisitDetail: View {
     }
 }
 
+private struct VisitDetailMap: View {
+    let visit: Visit
+
+    var body: some View {
+        if let pin = VisitPin(visit) {
+            VisitMap(pins: [pin]).frame(height: 220).clipShape(RoundedRectangle(cornerRadius: 22))
+        }
+    }
+}
+
 private struct VisitEditor: View {
     @Environment(\.dismiss) var dismiss
     @Environment(\.modelContext) var context
@@ -408,10 +423,7 @@ private struct VisitEditor: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let pin = VisitPin(visit) {
-                        VisitMap(pins: [pin], open: nil).frame(height: 220).clipShape(
-                            RoundedRectangle(cornerRadius: 22))
-                    }
+                    VisitDetailMap(visit: visit)
                     VStack(alignment: .leading, spacing: 12) {
                         Text("地点名称").font(.footnote).foregroundStyle(Ink.sub)
                         TextField("为地点取名", text: $title, axis: .vertical).font(.headline).frame(minHeight: 44)

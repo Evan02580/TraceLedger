@@ -19,6 +19,45 @@ struct VisitTimePicker: View {
     }
 }
 
+/// Keep the draft current on every pan sample. Only the coordinate line needs
+/// those updates while the name and the confirmation button stay unchanged.
+@MainActor @Observable
+private final class PickedPlace {
+    var value: Place? {
+        didSet {
+            if oldValue?.name != value?.name { name = value?.name ?? "" }
+            if oldValue?.device?.valid != value?.device?.valid { valid = value?.device?.valid == true }
+        }
+    }
+    private(set) var name: String
+    private(set) var valid: Bool
+
+    init(_ place: Place?) {
+        value = place
+        name = place?.name ?? ""
+        valid = place?.device?.valid == true
+    }
+}
+
+private struct PickedCoordinate: View {
+    let picked: PickedPlace
+    let locating: Bool
+
+    var body: some View {
+        if let point = picked.value?.device {
+            HStack {
+                Text("WGS-84  " + point.pair)
+                    .monospacedDigit().accessibilityIdentifier("pickedCoordinate")
+                if let accuracy = picked.value?.accuracy, accuracy.isFinite, accuracy > 0 {
+                    Text("±" + accuracy.formatted(.number.precision(.fractionLength(0))) + " 米")
+                }
+            }
+        } else {
+            Text(locating ? "正在定位，也可以拖动地图选点" : "搜索地点、输入经纬度或轻点地图选点")
+        }
+    }
+}
+
 /// A map selection is a draft. Only the caller writes it to the ledger after explicit confirmation.
 struct PlacePicker: View {
     @Environment(\.ledgerPalette) private var palette
@@ -26,7 +65,11 @@ struct PlacePicker: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @FocusState private var focus: Field?
-    @State private var selection: Place?
+    @State private var picked: PickedPlace
+    private var selection: Place? {
+        get { picked.value }
+        nonmutating set { picked.value = newValue }
+    }
     @State private var visitTime = Date.now
     @State private var automaticFix: CLLocation?
     @State private var camera: MapCameraPosition = .automatic
@@ -49,7 +92,7 @@ struct PlacePicker: View {
         self.onConfirm = onConfirm
         var place = initial
         if place?.device == nil, let projected = place?.amap { place?.device = projected.fromAMap }
-        _selection = State(initialValue: place)
+        _picked = State(initialValue: PickedPlace(place))
     }
 
     var body: some View {
@@ -188,24 +231,14 @@ struct PlacePicker: View {
             }
             HStack(spacing: 10) {
                 Image(systemName: "mappin.and.ellipse").foregroundStyle(palette.accent).accessibilityHidden(true)
-                TextField("地点名称（选填）", text: Binding(get: { selection?.name ?? "" }, set: editName))
+                TextField("地点名称（选填）", text: Binding(get: { picked.name }, set: editName))
                     .font(.body).foregroundStyle(Ink.main).focused($focus, equals: .name)
                     .accessibilityLabel("地点名称").accessibilityIdentifier("pickedPlaceName")
                     .submitLabel(.done).onSubmit { focus = nil }.frame(minHeight: 44)
                 if locating { ProgressView().accessibilityLabel("正在定位") }
             }.padding(.horizontal, 12).background(palette.panel, in: RoundedRectangle(cornerRadius: 12))
             if focus == nil {
-                if let point = selection?.device {
-                    HStack {
-                        Text("WGS-84  " + point.pair)
-                            .monospacedDigit().accessibilityIdentifier("pickedCoordinate")
-                        if let accuracy = selection?.accuracy, accuracy.isFinite, accuracy > 0 {
-                            Text("±" + accuracy.formatted(.number.precision(.fractionLength(0))) + " 米")
-                        }
-                    }
-                } else {
-                    Text(locating ? "正在定位，也可以拖动地图选点" : "搜索地点、输入经纬度或轻点地图选点")
-                }
+                PickedCoordinate(picked: picked, locating: locating)
                 if independent {
                     VisitTimePicker(time: Binding(get: { visitTime }, set: changeVisitTime))
                 }
@@ -226,7 +259,7 @@ struct PlacePicker: View {
                 }
             } label: {
                 ActionLabel(text: "确认位置", symbol: "checkmark")
-            }.buttonStyle(Press()).disabled(selection?.device?.valid != true || locating || submitted)
+            }.buttonStyle(Press()).disabled(!picked.valid || locating || submitted)
                 .accessibilityIdentifier("confirmPlace").padding(.top, 4)
         }.font(.footnote).foregroundStyle(Ink.sub)
             .padding(.horizontal, 18).padding(.vertical, 12)
@@ -366,17 +399,28 @@ struct PlacePicker: View {
     private func movePin(to coordinate: CLLocationCoordinate2D, recenter: Bool) {
         let point = locations.mapDatum.devicePoint(for: coordinate)
         guard point.valid else { return }
-        if let previous = selection?.device, previous.pair == point.pair { return }
-        focus = nil
+        if let previous = selection?.device {
+            // Equal six-decimal labels are possible only for very close samples.
+            // Keep the original rounding at boundaries, without formatting every drag twice.
+            if abs(previous.lng - point.lng) < 0.000002, abs(previous.lat - point.lat) < 0.000002,
+                previous.pair == point.pair
+            {
+                return
+            }
+        }
+        if focus != nil { focus = nil }
         setPlace(Place(name: "", observedAt: selectionTime, device: point), recenter: recenter)
     }
 
     private func setPlace(_ place: Place, recenter: Bool) {
-        automaticFix = nil
-        calibrationFix = nil
-        locationTask?.cancel()
-        locating = false
-        locationError = nil
+        if automaticFix != nil { automaticFix = nil }
+        if calibrationFix != nil { calibrationFix = nil }
+        if let locationTask {
+            locationTask.cancel()
+            self.locationTask = nil
+        }
+        if locating { locating = false }
+        if locationError != nil { locationError = nil }
         selection = place
         if recenter, let point = place.device { camera = .region(region(point)) }
     }

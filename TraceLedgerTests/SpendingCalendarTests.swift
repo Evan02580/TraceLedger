@@ -5,6 +5,33 @@ import XCTest
 @testable import TraceLedger
 
 final class SpendingCalendarTests: XCTestCase {
+    @MainActor func testPickerWindowIncludesBothAdjacentMonthsAndMovesWithTheSelection() throws {
+        let box = try Ledger.container(memory: true)
+        let context = box.mainContext
+        let december = try XCTUnwrap(ImportDate().parse("2023/12/01 00:00"))
+        let january = try XCTUnwrap(ImportDate().parse("2024/01/31 23:59"))
+        let february = try XCTUnwrap(ImportDate().parse("2024/02/29 00:00"))
+        let march = february.addingDays(1)
+        let times = [
+            december.addingTimeInterval(-1), december, january, february, march.addingTimeInterval(-1), march,
+        ]
+        for time in times {
+            try Ledger.save(.init(product: "早餐", amount: "3.25", time: time), in: context)
+        }
+        let saved = ModelContext(box)
+        let first = try saved.fetch(SpendingCalendar.pickerBills(around: january))
+        let totals = SpendingCalendar.dailyTotals(first)
+        XCTAssertEqual(first.count, 4)
+        XCTAssertEqual(totals[december], 325)
+        XCTAssertEqual(totals[february], 650)
+        XCTAssertNil(totals[march])
+        let second = try saved.fetch(SpendingCalendar.pickerBills(around: february))
+        XCTAssertEqual(second.count, 4)
+        let shifted = SpendingCalendar.dailyTotals(second)
+        XCTAssertEqual(shifted[march], 325)
+        XCTAssertNil(shifted[december])
+    }
+
     @MainActor func testWeekTotalsAcrossYearIncludeFullyRefundedDays() throws {
         let box = try Ledger.container(memory: true)
         let context = box.mainContext
@@ -30,19 +57,21 @@ final class SpendingCalendarTests: XCTestCase {
         for date in [june.addingDays(29), january, january.addingDays(30), february] {
             try Ledger.save(.init(product: "测试", amount: "10", time: date), in: context)
         }
-        func months() throws -> [Date] {
+        func months() throws -> [SpendingCalendar.RecordedPeriod] {
             SpendingCalendar.recordedPeriods(try context.fetch(SpendingCalendar.reportDates()), period: .month)
         }
         func nearest(_ earlier: Bool) throws -> Bill? {
             try context.fetch(SpendingCalendar.nearestBill(to: january.addingDays(15), earlier: earlier)).first
         }
-        XCTAssertEqual(try months(), [february, january, june])
+        let choices = try months()
+        XCTAssertEqual(choices.map(\.start), [february, january, june])
+        XCTAssertEqual(choices.map(\.selection), [february, january.addingDays(30), june.addingDays(29)])
         XCTAssertEqual(try nearest(true)?.occurredAt, june.addingDays(29))
         XCTAssertEqual(try nearest(false)?.occurredAt, february)
         context.delete(try XCTUnwrap(nearest(false)))
         try Ledger.commit(context)
         XCTAssertNil(try nearest(false))
-        XCTAssertEqual(try months(), [january, june])
+        XCTAssertEqual(try months().map(\.start), [january, june])
     }
 
     @MainActor func testYearRolloverMonthlyNetAndSkippedYears() throws {
@@ -69,9 +98,9 @@ final class SpendingCalendarTests: XCTestCase {
         XCTAssertEqual(days.last?.cents, 1550)
         let dates = try context.fetch(SpendingCalendar.reportDates())
         XCTAssertEqual(year.series(for: leapDay, bills: dates).map(\.cents), series.map(\.cents))
-        XCTAssertEqual(
-            SpendingCalendar.recordedPeriods(dates, period: year).map { $0.label("yyyy") },
-            ["2026", "2024", "2023"])
+        let choices = SpendingCalendar.recordedPeriods(dates, period: year)
+        XCTAssertEqual(choices.map { $0.start.label("yyyy") }, ["2026", "2024", "2023"])
+        XCTAssertEqual(choices.map(\.selection), [next, last, first.addingTimeInterval(-1)])
         let after = try context.fetch(SpendingCalendar.nearestBill(to: leapDay, earlier: false, period: year))
         let before = try context.fetch(SpendingCalendar.nearestBill(to: leapDay, earlier: true, period: year))
         XCTAssertEqual(after.first?.occurredAt, next)

@@ -53,7 +53,7 @@ final class JournalSwipeTests: XCTestCase {
         let closed = row.frame
         let delete = app.buttons["删除"].firstMatch
         let undo = app.buttons["撤销"].firstMatch
-        drag(row, from: 0.90, to: 0.66)
+        drag(row, from: 0.70, to: 0.46)
         XCTAssertTrue(delete.waitForExistence(timeout: 3), file: file, line: line)
         XCTAssertTrue(delete.isHittable, file: file, line: line)
         let button = delete.frame
@@ -283,6 +283,21 @@ final class JournalSwipeTests: XCTestCase {
         XCTAssertTrue(weekday(-1).waitForExistence(timeout: 4))
         XCTAssertTrue(weekday(-1).isSelected)
         XCTAssertFalse(weekday(-35).exists)
+    }
+
+    func testLongLeftSwipesInsideFirstTwoThirdsChangeDayWithoutDeleting() {
+        app.launch()
+        for tab in ["账本", "足迹"] {
+            app.buttons[tab].firstMatch.tap()
+            let row = match("盒马鲜生")
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            drag(row, from: 0.59, to: 0.04)
+            assertDay(1)
+            XCTAssertFalse(app.buttons["删除"].exists)
+            drag(app, from: 0.18, to: 0.79, y: 0.34)
+            assertDay(0)
+            XCTAssertTrue(row.waitForExistence(timeout: 4))
+        }
     }
 
     func testDateStripDayAndDividerAreIndependent() {

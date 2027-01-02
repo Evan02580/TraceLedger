@@ -1,6 +1,8 @@
 import SwiftData
 import SwiftUI
 
+private let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+
 struct JournalPage<Actions: View, Content: View>: View {
     let day: Date
     let slide: JournalSlide
@@ -33,6 +35,7 @@ private struct JournalHeader<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
+        let today = Calendar.current.isDateInToday(day)
         let layout =
             textSize >= .xxLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
@@ -52,14 +55,14 @@ private struct JournalHeader<Actions: View>: View {
             .accessibilityLabel("\(day.label("yyyy年M月d日 EEEE"))，选择日期")
             .buttonStyle(Press())
             HStack(spacing: 2) {
-                if Calendar.current.isDateInToday(day) || textSize >= .xxLarge { DemoTag() }
+                if today || textSize >= .xxLarge { DemoTag() }
                 Spacer(minLength: 0)
                 if state.journalWeekOffset != 0 {
-                    Button(day.sameDay(.now) ? "今天" : "返回") { state.journalWeekOffset = 0 }
+                    Button(today ? "今天" : "返回") { state.journalWeekOffset = 0 }
                         .font(.subheadline.bold()).foregroundStyle(palette.accent)
                         .frame(minWidth: 44, minHeight: 44)
                         .accessibilityHint("回到选中日期所在的周")
-                } else if !Calendar.current.isDateInToday(day) {
+                } else if !today {
                     Button("今天") { state.day = Date() }
                         .font(.subheadline.bold()).foregroundStyle(palette.accent).frame(
                             minWidth: 44, minHeight: 44)
@@ -76,7 +79,8 @@ private struct RollingDate: View {
 
     var body: some View {
         let calendar = Calendar(identifier: .gregorian)
-        let destination = day.addingDays(slide.dayStep)
+        let step = slide.dayStep
+        let destination = step == 0 ? day : day.addingDays(step)
         HStack(spacing: 0) {
             number(calendar.component(.month, from: day), calendar.component(.month, from: destination))
             Text("月")
@@ -94,12 +98,22 @@ private struct RollingDate: View {
         if from == to {
             Text(from)
         } else {
-            // Use the direction of travel even for a carry, a borrow, or a rollover into January.
-            DigitRoll(direction: CGFloat(slide.dayStep), animatableData: slide.dayProgress) {
-                Text(from)
-                Text(to)
-            }.clipped()
+            RollingDigit(from: from, to: to, slide: slide)
         }
+    }
+}
+
+/// Only the changing digits track finger movement. Calendar math stays outside the drag loop.
+private struct RollingDigit: View {
+    let from: String
+    let to: String
+    let slide: JournalSlide
+
+    var body: some View {
+        DigitRoll(direction: CGFloat(slide.dayStep), animatableData: slide.dayProgress) {
+            Text(from)
+            Text(to)
+        }.clipped()
     }
 }
 
@@ -108,15 +122,22 @@ private struct DigitRoll: Layout {
     let direction: CGFloat
     var animatableData: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let from = subviews[0].sizeThatFits(.unspecified)
-        let to = subviews[1].sizeThatFits(.unspecified)
-        return CGSize(
-            width: from.width + (to.width - from.width) * animatableData,
-            height: max(from.height, to.height))
+    struct Cache {
+        let from: CGSize
+        let to: CGSize
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(from: subviews[0].sizeThatFits(.unspecified), to: subviews[1].sizeThatFits(.unspecified))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        return CGSize(
+            width: cache.from.width + (cache.to.width - cache.from.width) * animatableData,
+            height: max(cache.from.height, cache.to.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         for index in subviews.indices {
             let offset = (CGFloat(index) - animatableData) * direction * bounds.height
             subviews[index].place(
@@ -133,28 +154,35 @@ private struct JournalWeeks: View {
 
     var body: some View {
         let monday = state.journalWeekStart
-        let destination = day.addingDays(slide.dayStep)
-        let next =
-            slide.browsingWeek
-            ? monday.addingDays(slide.step) : Calendar.current.startOfDay(for: destination.week[0])
-        let moving = slide.step != 0 && next != monday
+        let step = slide.step
+        let destination = slide.dayStep == 0 ? day : day.addingDays(slide.dayStep)
+        let next = step == 0 ? monday : (slide.browsingWeek ? monday.addingDays(step) : destination.weekStart)
+        let moving = next != monday
         // Join Sunday and Monday without the gap between the two lists so the mask stays continuous.
         let width = slide.browsingWeek ? slide.width : slide.width - JournalSlide.pageSpacing
-        let offset = moving && slide.width > 0 ? slide.translation * width / slide.width : 0
         ZStack {
-            WeekStrip(monday: monday, selection: day, slide: slide)
-                .id(monday)
-                .offset(x: offset)
-            if moving {
-                WeekStrip(monday: next, selection: destination, slide: slide, incoming: true)
-                    .id(next)
-                    .offset(x: offset + (slide.step > 0 ? width : -width))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            ForEach(moving ? [monday, next] : [monday], id: \.self) { start in
+                let incoming = start != monday
+                WeekStrip(monday: start, selection: incoming ? destination : day, slide: slide, incoming: incoming)
+                    .offset(x: incoming ? (step > 0 ? width : -width) : 0)
+                    .allowsHitTesting(!incoming)
+                    .accessibilityHidden(incoming)
             }
         }
+        .modifier(WeekOffset(slide: slide, width: moving ? width : 0))
         .clipped()
-        .allowsHitTesting(!slide.settling)
+    }
+}
+
+/// Translate the pair together without rebuilding the two SwiftData queries for each sample.
+private struct WeekOffset: ViewModifier {
+    let slide: JournalSlide
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: width > 0 && slide.width > 0 ? slide.translation * width / slide.width : 0)
+            .allowsHitTesting(!slide.settling)
     }
 }
 
@@ -168,13 +196,12 @@ private struct WeekStrip: View {
     let slide: JournalSlide
     let incoming: Bool
 
-    init(monday: Date, selection: Date, slide: JournalSlide, incoming: Bool = false) {
-        let week = monday.week
-        dates = week
-        selected = week.firstIndex { $0.sameDay(selection) }
+    init(monday: Date, selection: Date, slide: JournalSlide, incoming: Bool) {
+        dates = (0..<7).map { monday.addingDays($0) }
+        selected = dates.firstIndex(of: Calendar.current.startOfDay(for: selection))
         self.slide = slide
         self.incoming = incoming
-        _bills = Query(History.bills(from: monday, until: monday.addingDays(7)))
+        _bills = Query(SpendingCalendar.amountsQuery(from: monday, until: monday.addingDays(7)))
     }
 
     private func drop(in column: Int) -> WeekDrop? {
@@ -193,7 +220,7 @@ private struct WeekStrip: View {
             ForEach(dates.indices, id: \.self) { index in
                 let date = dates[index]
                 ExpenseDate(
-                    date: date, selected: index == selected, showWeekday: true,
+                    date: date, selected: index == selected, weekday: weekdays[index],
                     cents: amounts[date], drop: drop(in: index)
                 ) {
                     if let selected, selected != index { tap = (selected, UUID()) }
@@ -219,8 +246,8 @@ private struct WeekDrop: View {
     var slide: JournalSlide?
 
     var body: some View {
-        // Only invalidate the masks during a drag, not the seven labels and the spending totals.
-        let progress = slide?.dayProgress ?? 1
+        // A day drag only reaches its two endpoint cells. Taps still animate through all columns.
+        let progress = column == from || column == to ? slide?.dayProgress ?? 1 : 1
         WeekDropShape(
             from: from, to: to, column: column, animatableData: CGFloat(from) + CGFloat(to - from) * progress)
     }
@@ -261,7 +288,7 @@ private struct ExpenseDate: View {
     @Environment(AppState.self) private var state
     let date: Date
     let selected: Bool
-    let showWeekday: Bool
+    let weekday: String?
     let cents: Int?
     var drop: WeekDrop? = nil
     let action: () -> Void
@@ -286,13 +313,14 @@ private struct ExpenseDate: View {
         let today = Calendar.current.isDateInToday(date)
         Button(action: action) {
             VStack(spacing: 2) {
-                if showWeekday {
-                    Text(date.label("EEEEE")).font(.caption).foregroundStyle(selected ? palette.accent : Ink.sub)
+                if let weekday {
+                    Text(weekday).font(.caption).foregroundStyle(selected ? palette.accent : Ink.sub)
                 }
-                let number = Text(date.label("d")).font(.body.weight(.semibold)).monospacedDigit()
+                let day = Calendar(identifier: .gregorian).component(.day, from: date)
+                let number = Text(String(day)).font(.body.weight(.semibold)).monospacedDigit()
                     .padding(3).frame(minWidth: 30, minHeight: 30)
                     .frame(maxWidth: .infinity)
-                let fixedSelection = selected && !showWeekday
+                let fixedSelection = selected && weekday == nil
                 number.foregroundStyle(fixedSelection ? palette.buttonLabel : today ? palette.accent : Ink.main)
                     .background(fixedSelection ? palette.button : today ? palette.chip : .clear, in: Circle())
                     .overlay {
@@ -343,13 +371,7 @@ struct DayPicker: View {
                         DatePicker("选择日期", selection: $selection, displayedComponents: [.date])
                             .datePickerStyle(.wheel).labelsHidden()
                     } else {
-                        HorizontalDatePages(selection: $selection, previous: month(-1), next: month(1)) {
-                            EmptyView()
-                        } page: { date, _ in
-                            VStack(spacing: 10) {
-                                ExpenseMonthGrid(selection: date) { selection = $0 }
-                            }
-                        }
+                        ExpenseMonthPages(selection: $selection)
                     }
                 }.panel(12).frame(maxWidth: 560).padding(16)
             }.sheetStyle().navigationTitle("选择日期")
@@ -398,31 +420,49 @@ struct DayPicker: View {
     }
 }
 
-private struct ExpenseMonthGrid: View {
-    @Environment(AppState.self) private var state
-    let selection: Date
-    let select: (Date) -> Void
+private struct ExpenseMonthPages: View {
+    @Binding var selection: Date
     @Query private var bills: [Bill]
 
-    init(selection: Date, select: @escaping (Date) -> Void) {
-        self.selection = selection
-        self.select = select
-        _bills = Query(History.bills(inMonthOf: selection))
+    init(selection: Binding<Date>) {
+        _selection = selection
+        _bills = Query(SpendingCalendar.pickerBills(around: selection.wrappedValue))
     }
 
     var body: some View {
         let amounts = SpendingCalendar.dailyTotals(bills)
+        let calendar = Calendar.current
+        let previous = calendar.date(byAdding: .month, value: -1, to: selection)
+        let next = calendar.date(byAdding: .month, value: 1, to: selection)
+        HorizontalDatePages(selection: $selection, previous: previous, next: next) {
+            EmptyView()
+        } page: { date, _ in
+            VStack(spacing: 10) {
+                ExpenseMonthGrid(selection: date, amounts: amounts) { selection = $0 }
+            }
+        }
+    }
+}
+
+private struct ExpenseMonthGrid: View {
+    @Environment(AppState.self) private var state
+    let selection: Date
+    let amounts: [Date: Int]
+    let select: (Date) -> Void
+
+    var body: some View {
         let cells = SpendingCalendar.monthCells(containing: selection)
-        let selectedAmount = amounts[Calendar.current.startOfDay(for: selection)] ?? 0
+        let selectedDay = Calendar.current.startOfDay(for: selection)
+        let selectedAmount = amounts[selectedDay] ?? 0
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 6) {
-            ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { day in
+            ForEach(weekdays, id: \.self) { day in
                 Text(day).font(.caption).foregroundStyle(Ink.sub)
                     .dynamicTypeSize(...DynamicTypeSize.xxLarge).accessibilityHidden(true)
             }
             ForEach(cells.indices, id: \.self) { index in
                 if let date = cells[index] {
                     ExpenseDate(
-                        date: date, selected: date.sameDay(selection), showWeekday: false, cents: amounts[date]
+                        date: date, selected: date == selectedDay, weekday: nil, cents: amounts[date]
                     ) {
                         select(date)
                     }

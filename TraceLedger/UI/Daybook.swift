@@ -29,14 +29,14 @@ struct Daybook: View {
 
     private var journal: some View {
         let day = state.day
-        let items = bills.filter { $0.occurredAt.sameDay(day) }
-        let visible = items.filter { filter == nil || $0.category == filter }
+        let summary = JournalBills(month: bills, day: day)
+        let items = summary.items
+        let visible = filter.map { category in items.filter { $0.category == category } } ?? items
         return JournalPage(day: day, slide: slide) {
             IconButton("搜索账单", "magnifyingglass") { state.open(.search) }
         } content: {
             TotalCard(
-                day: day, total: items.reduce(0) { $0 + $1.cents }, month: bills.reduce(0) { $0 + $1.cents },
-                count: items.count, amountOpacity: slide.amountOpacity)
+                day: day, total: summary.total, month: summary.monthTotal, count: items.count, slide: slide)
             PendingReceiptsRow()
             Group {
                 let header =
@@ -66,7 +66,14 @@ struct Daybook: View {
                 }.frame(minHeight: 44).padding(.top, 8)
             }
             SlidingJournalRows(slide: slide, day: day) { date, isCurrent in
-                BillDayRows(day: date, filter: isCurrent ? $filter : .constant(nil), showImport: bills.isEmpty)
+                if isCurrent || day.sameMonth(date) {
+                    BillDayRows(
+                        day: date, items: isCurrent ? visible : summary.neighbors(on: date),
+                        filtered: isCurrent && filter != nil && !items.isEmpty, showImport: bills.isEmpty
+                    ) { filter = nil }
+                } else {
+                    AdjacentMonthRows(day: date)
+                }
             }
         }
         .journalPaging(slide: slide, day: day, rows: visible.map(\.id)) { id in
@@ -79,30 +86,71 @@ struct Daybook: View {
     }
 }
 
-private struct BillDayRows: View {
-    @Environment(\.ledgerPalette) private var palette
-    @Environment(AppState.self) private var state
-    @Environment(\.dynamicTypeSize) private var textSize
+/// The month query already contains the day's rows in display order. Keep the two
+/// possible previews in the same pass, without subscribing to another query per page.
+struct JournalBills {
+    private(set) var items = [Bill]()
+    private(set) var total = 0
+    private(set) var monthTotal = 0
+    private let start: Date
+    private var previous = [Bill]()
+    private var next = [Bill]()
+
+    init(month: [Bill], day: Date) {
+        start = Calendar.current.startOfDay(for: day)
+        let first = start.addingDays(-1)
+        let end = start.addingDays(1)
+        let last = start.addingDays(2)
+        for bill in month {
+            let cents = bill.cents
+            monthTotal += cents
+            let time = bill.occurredAt
+            guard time >= first, time < last else { continue }
+            if time < start {
+                previous.append(bill)
+            } else if time >= end {
+                next.append(bill)
+            } else {
+                items.append(bill)
+                total += cents
+            }
+        }
+    }
+
+    func neighbors(on day: Date) -> [Bill] { day < start ? previous : next }
+}
+
+private struct AdjacentMonthRows: View {
     @Query private var items: [Bill]
     let day: Date
-    @Binding var filter: Category?
-    let showImport: Bool
 
-    init(day: Date, filter: Binding<Category?>, showImport: Bool) {
+    init(day: Date) {
         self.day = day
-        _filter = filter
-        self.showImport = showImport
         _items = Query(History.bills(on: day))
     }
 
     var body: some View {
-        let visible = items.filter { filter == nil || $0.category == filter }
-        if visible.isEmpty {
+        BillDayRows(day: day, items: items, filtered: false, showImport: false) {}
+    }
+}
+
+private struct BillDayRows: View {
+    @Environment(\.ledgerPalette) private var palette
+    @Environment(AppState.self) private var state
+    @Environment(\.dynamicTypeSize) private var textSize
+    let day: Date
+    let items: [Bill]
+    let filtered: Bool
+    let showImport: Bool
+    let clearFilter: () -> Void
+
+    var body: some View {
+        if items.isEmpty {
             VStack(spacing: 0) {
-                Text(items.isEmpty ? (day.sameDay(.now) ? "今天还没有账单" : "当天没有账单") : "当天没有这类消费")
+                Text(filtered ? "当天没有这类消费" : (day.sameDay(.now) ? "今天还没有账单" : "当天没有账单"))
                     .font(.body).foregroundStyle(Ink.sub)
-                if !items.isEmpty {
-                    Button("查看全部类别") { filter = nil }.frame(minHeight: 44)
+                if filtered {
+                    Button("查看全部类别", action: clearFilter).frame(minHeight: 44)
                 } else {
                     let actions =
                         textSize.isAccessibilitySize
@@ -118,7 +166,7 @@ private struct BillDayRows: View {
             }.font(.subheadline).foregroundStyle(palette.accent)
                 .frame(maxWidth: .infinity).padding(.vertical, 48)
         } else {
-            BillList(items: visible, grouped: false)
+            BillList(items: items, grouped: false)
         }
 
     }
@@ -187,7 +235,7 @@ struct TotalCard: View {
     let total: Int
     let month: Int
     let count: Int
-    var amountOpacity: Double = 1
+    var slide: JournalSlide?
     var editingCover = false
     var preview: CoverChoice? = nil
 
@@ -214,7 +262,7 @@ struct TotalCard: View {
             }.lineLimit(1).minimumScaleFactor(0.45)
                 .frame(maxWidth: type >= .xxLarge ? .infinity : 216, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                .opacity(amountOpacity)
+                .modifier(JournalAmountFade(slide: slide))
             let summary =
                 type >= .xxLarge
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7)) : AnyLayout(HStackLayout(spacing: 9))
@@ -225,7 +273,7 @@ struct TotalCard: View {
                     (Calendar.current.isDate(day, equalTo: .now, toGranularity: .month) ? "本月" : day.label("M月"))
                         + " ¥" + (state.masked ? "••••" : Money.string(month)))
             }.font(.footnote.weight(.medium)).foregroundStyle(Ink.main.opacity(0.85))
-                .padding(.top, 5).monospacedDigit().opacity(amountOpacity)
+                .padding(.top, 5).monospacedDigit().modifier(JournalAmountFade(slide: slide))
                 .padding(.trailing, editingCover || type >= .xxLarge ? 0 : 96)
             if !editingCover && type >= .xxLarge {
                 addBill.frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 8)
@@ -306,7 +354,7 @@ struct BillList: View {
                     if bill.id != items.last?.id {
                         Divider().padding(.leading, 51)
                     }
-                }.deletableRow(bill.id)
+                }.deletableRow(bill.id).swipeRegion(.row(bill.id))
         }
     }
 

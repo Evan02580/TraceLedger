@@ -5,6 +5,72 @@ import XCTest
 @testable import TraceLedger
 
 final class JournalWeekTests: XCTestCase {
+    @MainActor func testContinuousPansOnlyInvalidateTheirOffsets() {
+        let app = AppState()
+        for step in [-1, 1, -7, 7] {
+            let slide = JournalSlide()
+            slide.resize(to: 360)
+            let direction: CGFloat = step > 0 ? -1 : 1
+            slide.move(.moving(step: step, translation: direction), from: app.day, state: app, reduceMotion: false)
+            withObservationTracking {
+                XCTAssertEqual(slide.step, step)
+                XCTAssertEqual(slide.dayStep, abs(step) == 7 ? 0 : step)
+                XCTAssertFalse(slide.settling)
+                XCTAssertEqual(slide.width, 360)
+                XCTAssertEqual(slide.amountOpacity, 1)
+            } onChange: {
+                XCTFail("Dragging in one direction rebuilt the list or week")
+            }
+            for i in 2...300 {
+                let dx = CGFloat(i) * direction
+                slide.move(.moving(step: step, translation: dx), from: app.day, state: app, reduceMotion: false)
+                XCTAssertEqual(slide.translation, dx)
+            }
+        }
+    }
+
+    @MainActor func testSuccessivePansFinishPreviousSelectionExactlyOnce() throws {
+        let app = AppState()
+        let start = try XCTUnwrap(ImportDate().parse("2027/01/01 08:00"))
+        app.day = start
+        let slide = JournalSlide()
+        slide.resize(to: 360)
+        func swipe(_ step: Int, cancelled: Bool = false) {
+            slide.finishLanding(in: app, interrupted: true)
+            slide.move(
+                .moving(step: step, translation: step > 0 ? -160 : 160),
+                from: app.day, state: app, reduceMotion: false)
+            slide.move(.finish(step: cancelled ? 0 : step), from: app.day, state: app, reduceMotion: false)
+        }
+        swipe(-1)
+        swipe(-1)
+        swipe(1)
+        swipe(1, cancelled: true)
+        swipe(7)
+        slide.finishLanding(in: app, interrupted: true)
+        slide.finishLanding(in: app)
+        XCTAssertEqual(app.day, start.addingDays(-1))
+        XCTAssertEqual(app.journalWeekOffset, 1)
+        XCTAssertEqual(slide.amountOpacity, 1)
+        XCTAssertEqual(slide.translation, 0)
+        XCTAssertFalse(slide.settling)
+    }
+
+    @MainActor func testForegroundingOnSameDayPreservesWeekAndDayIdentity() {
+        let app = AppState()
+        let today = app.day
+        app.journalWeekOffset = -2
+        app.dayChanged(now: Calendar.current.startOfDay(for: today))
+        XCTAssertEqual(app.journalWeekOffset, -2)
+        XCTAssertEqual(app.day, today)
+        app.dayChanged(now: today.addingDays(1))
+        XCTAssertEqual(app.journalWeekOffset, 0)
+        XCTAssertEqual(app.day, today.addingDays(1))
+        app.day = today.addingDays(-10)
+        app.dayChanged(now: today.addingDays(2))
+        XCTAssertEqual(app.day, today.addingDays(-10))
+    }
+
     @MainActor func testRepeatedDeleteDragsDoNotInvalidateOtherRows() {
         let reveal = RowReveal()
         let active = UUID()
@@ -47,10 +113,31 @@ final class JournalWeekTests: XCTestCase {
             .week: CGRect(x: 18, y: -100, width: 354, height: 64),
             row: CGRect(x: 18, y: 10, width: 354, height: 80),
         ]
-        let heading = JournalTarget.hit(CGPoint(x: 100, y: 28), bounds: bounds)
+        let heading = JournalTarget.hit(CGPoint(x: 330, y: 28), bounds: bounds)
         XCTAssertEqual(heading, .heading)
         XCTAssertEqual(heading.dayOffset(for: -100), 7)
-        XCTAssertEqual(JournalTarget.hit(CGPoint(x: 100, y: 68), bounds: bounds), row)
+        XCTAssertEqual(JournalTarget.hit(CGPoint(x: 330, y: 68), bounds: bounds), row)
+    }
+
+    func testOnlyRightThirdAndMiddleOfRowCanStartDeleteOnDayPages() {
+        let row = JournalTarget.row(UUID())
+        for width: CGFloat in [280, 360, 680] {
+            let frame = CGRect(x: 18, y: 210, width: width, height: 80)
+            let bounds = [row: frame]
+            let edge = frame.minX + width * 2 / 3
+            let left = CGPoint(x: edge - 0.01, y: frame.midY)
+            let right = CGPoint(x: edge, y: frame.midY)
+            XCTAssertEqual(JournalTarget.hit(left, bounds: bounds), .day)
+            XCTAssertEqual(JournalTarget.hit(left, bounds: bounds).dayOffset(for: -160), 1)
+            XCTAssertEqual(JournalTarget.hit(right, bounds: bounds), row)
+            XCTAssertEqual(JournalTarget.hit(CGPoint(x: 18 + width * 0.70, y: frame.midY), bounds: bounds), row)
+            XCTAssertEqual(JournalTarget.hit(right, bounds: bounds).dayOffset(for: 90), -1)
+            for offset in [-23.0, 23.0] {
+                let nearDivider = CGPoint(x: frame.maxX - 4, y: frame.midY + offset)
+                XCTAssertEqual(JournalTarget.hit(nearDivider, bounds: bounds), .day)
+            }
+            XCTAssertEqual(JournalTarget.hit(left, bounds: bounds, trailingOnly: false), row)
+        }
     }
 
     @MainActor func testDayProgressFollowsTheDragWithoutCommittingASelection() throws {

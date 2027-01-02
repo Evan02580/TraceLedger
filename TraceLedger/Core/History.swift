@@ -11,6 +11,14 @@ enum History {
             sortBy: [SortDescriptor(\.observedAt, order: .reverse)])
     }
 
+    /// VisitTimeline sorts the visible day. Keep its two possible neighbors ready for a pan.
+    static func visits(around day: Date) -> FetchDescriptor<Visit> {
+        let midnight = Calendar.current.startOfDay(for: day)
+        let start = midnight.addingDays(-1)
+        let end = midnight.addingDays(2)
+        return FetchDescriptor(predicate: #Predicate<Visit> { $0.observedAt >= start && $0.observedAt < end })
+    }
+
     static func bills(inMonthOf day: Date, includeWeek: Bool = false) -> FetchDescriptor<Bill> {
         let calendar = Calendar.current
         guard let month = calendar.dateInterval(of: .month, for: day) else { return FetchDescriptor<Bill>() }

@@ -1,14 +1,56 @@
+import Observation
 import UIKit
 import XCTest
 
 @testable import TraceLedger
 
+@MainActor
 final class DatePageSwipeTests: XCTestCase {
     private let older = Date(timeIntervalSinceReferenceDate: 10)
     private let newer = Date(timeIntervalSinceReferenceDate: 20)
 
+    func testDragMovesPagesWithoutInvalidatingHeaderOrPageContent() {
+        let swipes = DatePageSwipes()
+        swipes.pan(.began, dx: -1)
+        let offsetChanged = expectation(description: "The offset tracks the drag")
+        withObservationTracking {
+            XCTAssertEqual(swipes.current?.translation, -1)
+        } onChange: {
+            offsetChanged.fulfill()
+        }
+        withObservationTracking {
+            XCTAssertNotNil(swipes.current)
+            XCTAssertEqual(swipes.current?.target(previous: older, next: newer), newer)
+            XCTAssertNil(swipes.releasedID)
+        } onChange: {
+            XCTFail("A drag sample invalidated the page or header")
+        }
+        for distance in Array(2...300) + (1...299).reversed() {
+            let dx = -CGFloat(distance)
+            swipes.pan(.changed, dx: dx)
+            XCTAssertEqual(swipes.current?.translation, dx)
+        }
+        wait(for: [offsetChanged], timeout: 1)
+    }
+
+    func testQueueingAnotherSwipeLeavesTheLandingPagesAlone() {
+        let swipes = DatePageSwipes()
+        swipes.pan(.began, dx: -90)
+        swipes.pan(.ended, dx: -90)
+        withObservationTracking {
+            XCTAssertEqual(swipes.current?.target(previous: older, next: newer), newer)
+            XCTAssertNotNil(swipes.releasedID)
+            XCTAssertEqual(swipes.current?.translation, -90)
+        } onChange: {
+            XCTFail("A queued gesture interrupted the landing page")
+        }
+        swipes.pan(.began, dx: 1)
+        swipes.pan(.changed, dx: 115)
+        swipes.pan(.ended, dx: 125)
+    }
+
     func testFastSwipesUseNeighborsOfThePageThatJustLanded() throws {
-        var swipes = DatePageSwipes()
+        let swipes = DatePageSwipes()
         func swipe(_ dx: CGFloat) {
             swipes.pan(.began, dx: dx.sign == .minus ? -1 : 1)
             swipes.pan(.changed, dx: dx)
@@ -35,7 +77,7 @@ final class DatePageSwipeTests: XCTestCase {
     }
 
     func testNewestEdgeAndImmediateReverseRemainSeparateGestures() throws {
-        var swipes = DatePageSwipes()
+        let swipes = DatePageSwipes()
         swipes.pan(.began, dx: -1)
         swipes.pan(.ended, dx: -180)
         XCTAssertNil(swipes.current?.target(previous: older, next: nil))
@@ -52,10 +94,17 @@ final class DatePageSwipeTests: XCTestCase {
     }
 
     func testChangingDirectionMovesOnlyTheNewNeighbor() throws {
-        var swipes = DatePageSwipes()
+        let swipes = DatePageSwipes()
         swipes.pan(.began, dx: -10)
         swipes.pan(.changed, dx: -120)
+        let targetChanged = expectation(description: "Crossing zero updates the preview")
+        withObservationTracking {
+            XCTAssertEqual(swipes.current?.target(previous: older, next: newer), newer)
+        } onChange: {
+            targetChanged.fulfill()
+        }
         swipes.pan(.changed, dx: 0)
+        wait(for: [targetChanged], timeout: 1)
         XCTAssertNil(swipes.current?.target(previous: older, next: newer))
         swipes.pan(.changed, dx: 55)
         XCTAssertEqual(swipes.current?.translation, 55)
@@ -65,7 +114,7 @@ final class DatePageSwipeTests: XCTestCase {
     }
 
     func testCancelledAndInterruptedGesturesDoNotTurnPages() throws {
-        var swipes = DatePageSwipes()
+        let swipes = DatePageSwipes()
         for (phase, dx) in [(UIGestureRecognizer.State.cancelled, -120.0), (.ended, -44), (.ended, 90)] {
             swipes.pan(.began, dx: -1)
             swipes.pan(.changed, dx: -100)

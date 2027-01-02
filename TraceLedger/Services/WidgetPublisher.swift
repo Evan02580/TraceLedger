@@ -12,6 +12,7 @@ enum WidgetPublisher {
         // Match the home card, including refunds, backdated edits and future-dated imports.
         let start = calendar.dateInterval(of: .month, for: today)?.start ?? today
         var descriptor = History.bills(from: start, until: .distantFuture)
+        descriptor.sortBy = []
         descriptor.propertiesToFetch = [\.occurredAt, \.cents]
         for bill in try context.fetch(descriptor) {
             ledger.add(bill.cents, at: bill.occurredAt, from: today, calendar: calendar)

@@ -75,7 +75,7 @@ final class AppState {
     // Browsing weeks changes only the shared strip. Selecting a date brings its week back into view.
     var journalWeekOffset = 0
     var journalWeekStart: Date {
-        Calendar.current.startOfDay(for: day.week[0].addingDays(7 * journalWeekOffset))
+        day.addingDays(7 * journalWeekOffset).weekStart
     }
     var billToReveal: UUID?
     var day = Date() {
@@ -191,9 +191,9 @@ final class AppState {
         }
     }
 
-    func dayChanged() {
-        if day.sameDay(activeDay) { day = .now }
-        activeDay = .now
+    func dayChanged(now: Date = .now) {
+        if !now.sameDay(activeDay), day.sameDay(activeDay) { day = now }
+        activeDay = now
         refreshWidget()
     }
 

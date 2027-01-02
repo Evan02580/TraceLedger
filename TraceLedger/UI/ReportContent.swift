@@ -3,7 +3,6 @@ import SwiftData
 import SwiftUI
 
 struct ReportContent: View {
-    @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var type
     @Query private var rows: [Bill]
@@ -44,8 +43,8 @@ struct ReportContent: View {
     }
 
     var body: some View {
-        let sum = rows.reduce(0) { $0 + $1.cents }
         let parts = breakdown(rows)
+        let sum = parts.reduce(0) { $0 + $1.amount }
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -85,47 +84,7 @@ struct ReportContent: View {
 
     @ViewBuilder private func chart(_ values: [ReportValue]) -> some View {
         let monthly = period == .month
-        let format = monthly ? "M月d日" : "M月"
-        let selected = picked.flatMap { tap in
-            values.first { Calendar.current.isDate($0.id, equalTo: tap, toGranularity: period.bucket) }
-        }
-        let focus = selected ?? values.max(by: { $0.cents < $1.cents })
-        let ticks = (monthly ? [0, 6, 13, 20, 27] : [0, 2, 4, 6, 8, 10]).compactMap { index in
-            values.indices.contains(index) ? values[index].id : nil
-        }
-        if let focus {
-            HStack {
-                Text(focus.id.label(format) + (selected == nil ? "支出最高" : "支出"))
-                    .font(.footnote.weight(.medium))
-                    .accessibilityIdentifier(monthly ? "reportDayFocus" : "reportMonthFocus")
-                Spacer()
-                Text("¥" + Money.string(focus.cents)).font(.footnote.bold().monospacedDigit())
-            }.foregroundStyle(palette.accent).padding(.top, 6)
-        }
-        Chart(values) { point in
-            BarMark(x: .value("日期", point.id, unit: period.bucket), y: .value("元", Double(point.cents) / 100))
-                .foregroundStyle(point.id == focus?.id ? palette.accent : palette.accent.opacity(0.52))
-                .cornerRadius(3).accessibilityLabel(point.id.label(format))
-                .accessibilityValue(Money.string(point.cents) + " 元")
-        }
-        .chartXSelection(value: $picked)
-        .chartGesture { proxy in
-            // Keep horizontal pans available for switching the whole report.
-            SpatialTapGesture().onEnded { proxy.selectXValue(at: $0.location.x) }
-        }
-        .chartXAxis {
-            AxisMarks(values: ticks) { value in
-                if let date = value.as(Date.self) {
-                    AxisValueLabel { Text(date.label(monthly ? "d日" : "M月")).foregroundStyle(Ink.sub) }
-                }
-            }
-        }
-        .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
-                AxisValueLabel()
-            }
-        }.frame(height: 144)
+        ReportChart(period: period, values: values, picked: $picked)
         DisclosureGroup(monthly ? "每日明细" : "每月明细") {
             VStack(spacing: 0) {
                 ForEach(values.filter { $0.cents > 0 }) { item in
@@ -179,5 +138,59 @@ struct ReportContent: View {
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Ink.sub)
         }.padding(.vertical, 6).frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(
             children: .combine)
+    }
+}
+
+/// Keep selection changes inside the chart so taps never regroup an entire year of bills.
+private struct ReportChart: View {
+    @Environment(\.ledgerPalette) private var palette
+    let period: ReportPeriod
+    let values: [ReportValue]
+    @Binding var picked: Date?
+
+    var body: some View {
+        let monthly = period == .month
+        let format = monthly ? "M月d日" : "M月"
+        let selected = picked.flatMap { tap in
+            let calendar = Calendar.current
+            return values.first { calendar.isDate($0.id, equalTo: tap, toGranularity: period.bucket) }
+        }
+        let focus = selected ?? values.max(by: { $0.cents < $1.cents })
+        let ticks = (monthly ? [0, 6, 13, 20, 27] : [0, 2, 4, 6, 8, 10]).compactMap { index in
+            values.indices.contains(index) ? values[index].id : nil
+        }
+        if let focus {
+            HStack {
+                Text(focus.id.label(format) + (selected == nil ? "支出最高" : "支出"))
+                    .font(.footnote.weight(.medium))
+                    .accessibilityIdentifier(monthly ? "reportDayFocus" : "reportMonthFocus")
+                Spacer()
+                Text("¥" + Money.string(focus.cents)).font(.footnote.bold().monospacedDigit())
+            }.foregroundStyle(palette.accent).padding(.top, 6)
+        }
+        Chart(values) { point in
+            BarMark(x: .value("日期", point.id, unit: period.bucket), y: .value("元", Double(point.cents) / 100))
+                .foregroundStyle(point.id == focus?.id ? palette.accent : palette.accent.opacity(0.52))
+                .cornerRadius(3).accessibilityLabel(point.id.label(format))
+                .accessibilityValue(Money.string(point.cents) + " 元")
+        }
+        .chartXSelection(value: $picked)
+        .chartGesture { proxy in
+            // Keep horizontal pans available for switching the whole report.
+            SpatialTapGesture().onEnded { proxy.selectXValue(at: $0.location.x) }
+        }
+        .chartXAxis {
+            AxisMarks(values: ticks) { value in
+                if let date = value.as(Date.self) {
+                    AxisValueLabel { Text(date.label(monthly ? "d日" : "M月")).foregroundStyle(Ink.sub) }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                AxisValueLabel()
+            }
+        }.frame(height: 144)
     }
 }

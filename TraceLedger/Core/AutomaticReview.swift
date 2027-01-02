@@ -34,9 +34,12 @@ enum AutomaticReview {
         guard draft.valid, let gross = Money.cents(draft.amount), let net = draft.cents, net > 0 else {
             return result.message ?? "商户或实付金额不完整，请核对。"
         }
-        let raw = Receipt.normalizeOCR(text).trimmed
+        let normalized = Receipt.normalizeOCR(text).trimmed
+        guard !normalized.isEmpty, !Receipt.isShortcutLibrary(normalized) else { return "未识别到账单，请核对。" }
+        let local = Receipt.local(normalized, now: now, source: draft.source == .text ? .text : .image)
+        if local.skipModel { return local.message ?? "交易状态不明确，请核对。" }
+        let raw = local.transfer?.text ?? normalized
         let compact = raw.filter { !$0.isWhitespace }
-        guard !compact.isEmpty, !Receipt.isShortcutLibrary(raw) else { return "未识别到账单，请核对。" }
         if compact.contains(
             #/(?:当前状态|(?:支付|付款|交易|订单)(?:状态)?):?(?:已)?(?:失败|撤销|取消|关闭|超时|未成功)|等待付款|待付款|待支付|未付款|未支付|支付中(?!国)|交易处理中|收款成功|收款到账|转账收入|已收款|已收钱|全额退款|全部退款|退款到账|退款成功|交易类型:?收入|收支类型:?收入/#
         )
@@ -58,17 +61,9 @@ enum AutomaticReview {
             }
             return nil
         }
-        let local = Receipt.local(raw, now: now, source: draft.source == .text ? .text : .image)
-        if local.skipModel { return local.message ?? "交易状态不明确，请核对。" }
         if merchant.contains(#/交易时间|支付时间|付款时间|实付|支付金额|付款金额|订单金额|交易单号|商户单号|支付方式|当前状态/#) {
             return missingName
         }
-        if let order = local.order {
-            guard order.matches(draft.product) || draft.product == local.draft.product else { return missingName }
-        } else if !compact.localizedCaseInsensitiveContains(merchant) && draft.product != local.draft.product {
-            return missingName
-        }
-
         let multiple = ReceiptTime.multiple
         if raw.matches(of: #/支付成功/#).count > 1 || raw.matches(of: #/\|[^|\n]+\|[^|\n]+\|/#).count > 1 {
             return multiple
@@ -77,6 +72,20 @@ enum AutomaticReview {
         if let problem = stamp.problem { return problem }
         if !sameMinute(stamp.date ?? now, draft.time) {
             return "交易时间与原文不一致，请核对。"
+        }
+        if let transfer = local.transfer {
+            // DeepSeek can infer the purpose and direction from the full receipt. The
+            // amount must still agree with the payer's section, even for a model result.
+            guard draft.category == .transfer, transfer.outgoing || result.usedModel else {
+                return "请核对交易状态和收支方向。"
+            }
+            guard transfer.amount == gross, net == gross else { return "本人实付金额与原文不一致，请核对。" }
+            return nil
+        }
+        if let order = local.order {
+            guard order.matches(draft.product) || draft.product == local.draft.product else { return missingName }
+        } else if !compact.localizedCaseInsensitiveContains(merchant) && draft.product != local.draft.product {
+            return missingName
         }
 
         // Compare gross paid and refund separately. A discounted order total is not the amount paid.

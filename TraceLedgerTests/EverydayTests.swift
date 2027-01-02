@@ -15,9 +15,16 @@ private final class OfflineService: URLProtocol {
         }
         let api = request.url?.host == "api.deepseek.com"
         let code = request.value(forHTTPHeaderField: "Authorization") == "Bearer busy" ? 429 : 200
+        let content: String
+        switch request.value(forHTTPHeaderField: "Authorization") {
+        case "Bearer transfer": content = "2026/01/09 11:22|转账|20.00|聚会分摊"
+        case "Bearer total": content = "2026/01/09 11:22|转账|80.00|群收款"
+        case "Bearer declined": content = "未识别到账单"
+        default: content = "2026/01/09 11:22|餐饮|20.00|山野面包房"
+        }
         let reply =
             api
-            ? #"{"choices":[{"message":{"content":"2026/01/09 11:22|餐饮|20.00|山野面包房"}}]}"#
+            ? #"{"choices":[{"message":{"content":"\#(content)"}}]}"#
             : #"{"status":"0","info":"CUQPS_HAS_EXCEEDED_THE_LIMIT","infocode":"10021"}"#
         let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -165,6 +172,36 @@ final class EverydayTests: XCTestCase {
         let bill = try XCTUnwrap(context.fetch(FetchDescriptor<Bill>()).first)
         XCTAssertEqual(bill.cents, 2000)
         XCTAssertEqual(bill.refunded, 500)
+    }
+
+    @MainActor func testTransferModelCanInterpretDirectionButCannotUseGroupTotal() async throws {
+        let box = try Ledger.container(memory: true)
+        let api = client()
+        let now = Date()
+        let group = "群收款\n共¥80.00\n聚会分摊\n已支付¥20.00\n2人未支付\n小松\n待支付¥20.00"
+        let result = try await api.recognize(group, key: "transfer", now: now)
+        XCTAssertTrue(result.usedModel)
+        XCTAssertEqual(result.draft.product, "聚会分摊")
+        XCTAssertNil(AutomaticReview.reason(for: result, text: group, now: now))
+        for wording in [
+            "转账凭证\n聚会分摊\n款项已汇出 ¥20.00",
+            "群收款\n共¥80.00\n聚会分摊\n本人已结清 ¥20.00\n2人未支付\n待支付¥20.00",
+        ] {
+            XCTAssertFalse(Receipt.local(wording).draft.valid)
+            let interpreted = try await api.recognize(wording, key: "transfer", now: now)
+            XCTAssertNil(AutomaticReview.reason(for: interpreted, text: wording, now: now), wording)
+        }
+        for key in ["total", "declined"] {
+            let outcome = try await ShortcutRecorder.process(
+                .text(group), in: box.mainContext, locations: nil, key: key, now: now, service: api)
+            guard case .review = outcome.route else { return XCTFail(key) }
+        }
+        XCTAssertTrue(try ShortcutRecorder.confirmOverdue(in: box.mainContext, now: now.addingDays(1)).isEmpty)
+        let offline = try await ShortcutRecorder.process(
+            .text(group), in: box.mainContext, locations: nil, key: "offline", now: now, service: api)
+        XCTAssertNil(offline.reason)
+        XCTAssertEqual(offline.draft.cents, 2000)
+        XCTAssertEqual(try box.mainContext.fetchCount(FetchDescriptor<Bill>()), 1)
     }
 
     @MainActor func testClearOrderCanUseLocalRecognitionWhileOffline() async throws {

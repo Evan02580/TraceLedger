@@ -65,7 +65,10 @@ enum TextReader {
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.usesLanguageCorrection = true
-        request.customWords = ["实付金额", "商户名称", "光盘行动", "账单详情", "支付时间", "交易时间", "商品费用", "下单时间", "合计"]
+        request.customWords = [
+            "实付金额", "商户名称", "光盘行动", "账单详情", "支付时间", "交易时间", "商品费用", "下单时间", "合计",
+            "群收款", "已支付", "微信红包", "转账成功",
+        ]
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         try Task.checkCancellation()
         let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
@@ -132,6 +135,15 @@ struct ServiceClient {
             return Recognition(draft: draft, usedModel: true)
         } catch {
             try Task.checkCancellation()
+            if fallback.transfer != nil {
+                // A model declining the transaction is different from an unavailable service.
+                if case LedgerError.unrecognized = error {
+                    fallback.message = "未能确认是本人支出，请核对交易状态。"
+                    fallback.skipModel = true
+                    return fallback
+                }
+                if fallback.draft.valid { return fallback }
+            }
             let reason: String
             if case LedgerError.model(let detail) = error {
                 reason = detail

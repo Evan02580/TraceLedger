@@ -21,6 +21,7 @@ struct ExpenseForm: View {
     // The parent can recompute Date.now while this sheet is open. Keep the baseline with the draft.
     @State private var initial: Draft
     private let editing: Bill?
+    private let showBillDay: (() -> Void)?
     private let pending: PendingReceipt?
     private let input: ReceiptInput
     @State private var recognition: Recognition?
@@ -38,26 +39,29 @@ struct ExpenseForm: View {
     @State private var locating = false
     @State private var locationTask: Task<Void, Never>?
     @State private var confirmDiscard = false
+    @State private var confirmJump = false
     @State private var confirmDelete = false
     @State private var confirmDuplicate = false
     @State private var placeName: String
     @State private var pickingPlace = false
     @State private var pickedOnMap = false
     @State private var submitted = false
-    @State private var addingRefund = false
+    @State private var amount: String
     @FocusState private var focus: Field?
-    enum Field { case price, product, place, refund }
+    enum Field { case price, product, place }
 
     init(
         initial: Draft, editing: Bill? = nil, recognition: Recognition? = nil,
-        pending: PendingReceipt? = nil, input: ReceiptInput = .select
+        pending: PendingReceipt? = nil, input: ReceiptInput = .select, showBillDay: (() -> Void)? = nil
     ) {
         _initial = State(initialValue: initial)
         self.editing = editing
+        self.showBillDay = showBillDay
         self.pending = pending
         self.input = input
         _recognition = State(initialValue: recognition)
         _draft = State(initialValue: initial)
+        _amount = State(initialValue: initial.amountForEditing)
         _placeName = State(initialValue: initial.place?.name ?? "")
         _pickedOnMap = State(
             initialValue: initial.source == .manual && initial.place?.device != nil
@@ -67,7 +71,8 @@ struct ExpenseForm: View {
     private var isNew: Bool { editing == nil && pending == nil }
     private var busy: Bool { processing || loadingPhoto }
     private var changed: Bool {
-        draft != initial || placeName != (initial.place?.name ?? "") || !receiptText.trimmed.isEmpty
+        draft != initial || amount != initial.amountForEditing || placeName != (initial.place?.name ?? "")
+            || !receiptText.trimmed.isEmpty
     }
     private var title: String { editing != nil ? "编辑账单" : pending != nil ? "确认账单" : "记一笔" }
 
@@ -135,7 +140,15 @@ struct ExpenseForm: View {
                         if changed { confirmDiscard = true } else { dismiss() }
                     }
                 }
-                if !rawText.isEmpty {
+                if let showBillDay {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("定位到当天") {
+                            focus = nil
+                            if changed { confirmJump = true } else { showBillDay() }
+                        }
+                        .accessibilityHint("在账本中查看这笔消费当天的记录")
+                    }
+                } else if !rawText.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
                             showingSource = true
@@ -161,9 +174,16 @@ struct ExpenseForm: View {
             .interactiveDismissDisabled(changed)
             .onChange(of: receiptText) { _, _ in failure = nil }
             .onChange(of: draft) { _, _ in failure = nil }
+            .onChange(of: amount) { _, _ in failure = nil }
             .alert("放弃未保存的修改？", isPresented: $confirmDiscard) {
                 Button("放弃修改", role: .destructive) { dismiss() }
                 Button("继续编辑", role: .cancel) {}
+            }
+            .alert("放弃修改并定位到当天？", isPresented: $confirmJump) {
+                Button("放弃修改并前往", role: .destructive) { showBillDay?() }
+                Button("继续编辑", role: .cancel) {}
+            } message: {
+                Text("将前往账单原消费日期（\(initial.time.label("yyyy年M月d日"))）。")
             }
             .alert("移除这笔待确认账单？已入账的记录会保留。", isPresented: $confirmDelete) {
                 Button("确认忽略", role: .destructive) { remove() }
@@ -171,7 +191,7 @@ struct ExpenseForm: View {
             }
             .alert("可能重复记账", isPresented: $confirmDuplicate) {
                 Button("返回核对", role: .cancel) {}
-                Button("仍然保存") { save() }
+                Button("仍然保存") { validateAndSave(allowDuplicate: true) }
             } message: {
                 Text("同一分钟已有商户和原支付金额相同的记录。确定是另一笔消费吗？")
             }
@@ -228,7 +248,7 @@ struct ExpenseForm: View {
                 var result = try await ServiceClient.live.recognize(
                     value, key: key, source: source.promptSource, prompts: state.receiptPrompts)
                 try Task.checkCancellation()
-                let hasEntries = !draft.amount.isEmpty || !draft.product.trimmed.isEmpty
+                let hasEntries = !amount.isEmpty || !draft.product.trimmed.isEmpty
                 guard !result.skipModel, !result.draft.amount.isEmpty || !result.draft.product.isEmpty,
                     result.draft.valid || !hasEntries
                 else {
@@ -248,7 +268,7 @@ struct ExpenseForm: View {
                 draft = result.draft
                 rawText = source.promptSource == .image ? value : ""
                 receiptText = source.promptSource == .text ? value : ""
-                addingRefund = false
+                amount = draft.amountForEditing
                 locationError = nil
                 if !keepPlace && draft.shouldAttachLocation(enabled: locations.attach) {
                     locate()
@@ -263,44 +283,7 @@ struct ExpenseForm: View {
 
     private var price: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let hasRefund = addingRefund || !draft.refund.isEmpty
-            if hasRefund {
-                HStack {
-                    Text("原支付金额").font(.subheadline).foregroundStyle(Ink.sub)
-                    Spacer()
-                    Button("移除退款") {
-                        addingRefund = false
-                        draft.refund = ""
-                        focus = nil
-                    }.font(.subheadline.weight(.medium)).foregroundStyle(palette.accent).frame(minHeight: 44)
-                }
-            }
-            HStack(spacing: 8) {
-                AmountField(text: $draft.amount, focus: $focus, equals: .price)
-                if editing != nil && !hasRefund && !AmountExpression.hasOperation(draft.amount) {
-                    Button("添加退款") {
-                        addingRefund = true
-                        focus = .refund
-                    }
-                    .font(.subheadline.weight(.medium)).foregroundStyle(palette.accent)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge).fixedSize()
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                }
-            }
-            if hasRefund {
-                HStack {
-                    Text("已退款").foregroundStyle(Ink.sub)
-                    TextField("0.00", text: $draft.refund).multilineTextAlignment(.trailing)
-                        .keyboardType(.decimalPad).focused($focus, equals: .refund)
-                        .accessibilityLabel("已退款金额").accessibilityIdentifier("refund")
-                }.frame(minHeight: 44)
-                if let net = calculatedDraft?.cents {
-                    Text(net == 0 ? "全额退款 · 净支出 ¥0.00" : "净支出 ¥" + Money.string(net))
-                        .font(.subheadline.bold()).foregroundStyle(Ink.positive)
-                } else if !draft.refund.isEmpty {
-                    Message(text: "退款金额应大于零，且不能超过原支付金额。", warning: true)
-                }
-            }
+            AmountField(text: $amount, focus: $focus, equals: .price)
             Divider()
             TextField("商户或商品名称", text: $draft.product).font(.headline)
                 .focused($focus, equals: .product).frame(minHeight: 44).accessibilityIdentifier("product")
@@ -436,36 +419,24 @@ struct ExpenseForm: View {
         }
     }
 
-    private var calculatedDraft: Draft? {
-        guard let amount = AmountExpression.resolved(draft.amount) else { return nil }
-        var copy = draft
-        copy.amount = amount
-        return copy
-    }
-
-    private func validateAndSave() {
+    private func validateAndSave(allowDuplicate: Bool = false) {
         guard !busy, !locating, !submitted else { return }
         receiptInputFocused = false
         failure = nil
-        guard let calculatedDraft else {
+        guard let payment = draft.resolvingAmount(amount) else {
             failure = "请填写有效的支出金额。"
             focus = .price
             return
         }
-        if !calculatedDraft.valid {
-            if calculatedDraft.cents == nil {
-                failure = "请检查退款金额。"
-                focus = .refund
-            } else {
-                failure = draft.product.count > 120 ? "商户或商品名称不能超过 120 字。" : "请填写商户或商品名称。"
-                focus = .product
-            }
+        guard payment.valid else {
+            failure = draft.product.count > 120 ? "商户或商品名称不能超过 120 字。" : "请填写商户或商品名称。"
+            focus = .product
             return
         }
         focus = nil
-        draft = calculatedDraft
+        amount = payment.amountForEditing
         do {
-            if try Ledger.duplicate(draft, in: context, except: editing?.id) {
+            if !allowDuplicate, try Ledger.duplicate(payment, in: context, except: editing?.id) {
                 confirmDuplicate = true
                 return
             }
@@ -473,9 +444,11 @@ struct ExpenseForm: View {
             failure = "无法核对已有账单，请重试。"
             return
         }
-        save()
+        save(payment)
     }
-    private func save() {
+
+    private func save(_ payment: Draft) {
+        var draft = payment
         guard !submitted else { return }
         locationTask?.cancel()
         submitted = true

@@ -116,7 +116,6 @@ private struct DayEventRow: View {
         switch event {
         case .purchase(let bill):
             var parts = [bill.kind]
-            if bill.refunded > 0 { parts.append(bill.cents == 0 ? "已全退" : "部分退款") }
             if let visit = bill.visit {
                 if DayEvent.together(bill, visit) {
                     parts.append((visit.candidate ? "候选地点 " : "") + visit.place.displayName)

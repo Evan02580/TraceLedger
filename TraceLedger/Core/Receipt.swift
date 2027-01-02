@@ -92,7 +92,7 @@ enum Receipt {
         if ["退款成功", "退款详情", "退款到账", "退款金额", "已退款"].contains(where: joined.contains),
             !["实际支付", "实付", "支付金额", "付款金额", "交易金额", "扣款金额"].contains(where: joined.contains)
         {
-            return blocked("这可能是一条退款通知。请打开原账单，选择「添加退款」。")
+            return blocked("这可能是一条退款通知。请在原账单中修改实际支出金额。")
         }
         if source == .text, lines.count == 1, let simple = simpleExpense(joined, now: now) {
             return Recognition(draft: simple)

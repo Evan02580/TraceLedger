@@ -1,5 +1,24 @@
 import Foundation
 
+extension Draft {
+    // Receipts and older records may include a refund. Only the final expense is editable.
+    var amountForEditing: String {
+        guard !refund.isEmpty else { return amount }
+        return cents.map { Money.string($0, grouped: false) } ?? ""
+    }
+
+    func resolvingAmount(_ input: String) -> Draft? {
+        // A fully refunded record can still have its merchant or category corrected.
+        if input == "0.00", cents == 0 { return self }
+        guard let value = AmountExpression.resolved(input) else { return nil }
+        if value == amountForEditing { return self }
+        var result = self
+        result.amount = value
+        result.refund = ""
+        return result
+    }
+}
+
 /// Editable amounts can end in a decimal separator or an operator. Only complete,
 /// positive expressions that fit a ledger payment may be committed.
 enum AmountExpression {

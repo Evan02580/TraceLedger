@@ -76,8 +76,12 @@ final class AppState {
     var journalWeekStart: Date {
         Calendar.current.startOfDay(for: day.week[0].addingDays(7 * journalWeekOffset))
     }
+    var billToReveal: UUID?
     var day = Date() {
-        didSet { journalWeekOffset = 0 }
+        didSet {
+            journalWeekOffset = 0
+            billToReveal = nil
+        }
     }
     var tab = SectionTab.ledger
     var settingsPage: SettingsPage?

@@ -58,6 +58,73 @@ final class JournalUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["没有找到账单"].waitForExistence(timeout: 5))
     }
 
+    func testSearchJumpsToSavedBillDayAfterConfirmingDiscard() {
+        app.launch()
+        tap(button("搜索账单"))
+        let search = app.textFields["搜索账单"]
+        tap(search)
+        let year = Calendar.current.component(.year, from: Date()) - 1
+        search.typeText("\(year)/6/15")
+        let bill = app.buttons.matching(NSPredicate(format: "label CONTAINS '老街早点'")).firstMatch
+        tap(bill)
+        let jump = button("定位到当天")
+        XCTAssertTrue(jump.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(jump.frame.midX, app.frame.midX)
+        tap(button("超市"))
+        tap(jump)
+        tap(button("继续编辑"))
+        XCTAssertTrue(button("超市").isSelected)
+        tap(jump)
+        tap(button("放弃修改并前往"))
+        assertLedgerDay(year: year)
+        XCTAssertTrue(bill.label.contains("餐饮"))
+        tap(bill)
+        XCTAssertTrue(app.navigationBars["编辑账单"].waitForExistence(timeout: 5))
+        XCTAssertFalse(jump.exists)
+    }
+
+    func testCategoryJumpsDirectlyToBillDay() {
+        app.launchArguments.append("-report")
+        app.launch()
+        let year = Calendar.current.component(.year, from: Date()) - 1
+        tap(button("reportMonth"))
+        tap(button("\(year)年6月"))
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS '餐饮'")).firstMatch)
+        XCTAssertTrue(app.navigationBars["餐饮明细"].waitForExistence(timeout: 5))
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS '老街早点'")).firstMatch)
+        tap(button("定位到当天"))
+        assertLedgerDay(year: year)
+    }
+
+    func testSearchRevealsBillHiddenByFilterOnCurrentDay() {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        app.launch()
+        tap(button("全部类别"))
+        tap(button("超市"))
+        let target = app.buttons.matching(NSPredicate(format: "label CONTAINS '早点铺'")).firstMatch
+        XCTAssertFalse(target.exists)
+        tap(button("搜索账单"))
+        let search = app.textFields["搜索账单"]
+        tap(search)
+        search.typeText("9.80")
+        tap(target)
+        tap(button("定位到当天"))
+        XCTAssertTrue(button("全部类别").waitForExistence(timeout: 5))
+        XCTAssertTrue(target.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    private func assertLedgerDay(year: Int) {
+        let header = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "\(year)年6月15日")
+        ).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 6))
+        XCTAssertTrue(button("账本").isSelected)
+        XCTAssertTrue(app.navigationBars["编辑账单"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["搜索账单"].waitForNonExistence(timeout: 5))
+        let bill = app.buttons.matching(NSPredicate(format: "label CONTAINS '老街早点'")).firstMatch
+        XCTAssertTrue(bill.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
     func testManualValidationAndCancel() {
         app.launch()
         tap(button("manual"))
@@ -243,20 +310,23 @@ final class JournalUITests: XCTestCase {
         XCTAssertTrue(button("超市").isSelected)
     }
 
-    func testRefundAndExport() {
+    func testEditActualAmountAndExport() {
         app.launch()
-        let store = app.buttons.containing(NSPredicate(format: "label CONTAINS '盒马鲜生'")).firstMatch
+        let store = app.buttons.matching(NSPredicate(format: "label CONTAINS '盒马鲜生'")).firstMatch
         tap(store)
-        tap(button("添加退款"))
-        let field = app.textFields["refund"]
-        tap(field)
-        field.typeText("5.00")
-        XCTAssertTrue(app.staticTexts["净支出 ¥58.80"].waitForExistence(timeout: 4))
+        let amount = app.textFields["amount"].firstMatch
+        XCTAssertTrue(amount.waitForExistence(timeout: 5))
+        XCTAssertFalse(button("添加退款").exists)
+        XCTAssertFalse(app.textFields["refund"].exists)
+        amount.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+        tap(button("amountSubtract"))
+        amount.typeText("5")
+        XCTAssertTrue(app.staticTexts["amountResult"].label.contains("58.80"))
         tap(button("save"))
-        XCTAssertTrue(
-            app.buttons.matching(
-                NSPredicate(format: "label CONTAINS '盒马鲜生' AND label CONTAINS '58.80' AND label CONTAINS '部分退款'")
-            ).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(store.waitForExistence(timeout: 5))
+        XCTAssertTrue(store.label.contains("58.80"))
+        XCTAssertTrue(store.label.contains("超市"))
+        XCTAssertFalse(store.label.contains("退款"))
         tap(button("设置"))
         tap(button("数据与记录"))
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS '导出账单'")).firstMatch)

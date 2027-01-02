@@ -92,10 +92,13 @@ private struct ReportPager: View {
 }
 
 struct Browse: View {
+    @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Bill.occurredAt, order: .reverse) private var bills: [Bill]
     @State private var term = ""
+    @FocusState private var searching: Bool
     @State private var edit: Bill?
+    @State private var destination: (day: Date, billID: UUID)?
     var category: Category?
     var ids: Set<UUID>?
     var body: some View {
@@ -109,7 +112,7 @@ struct Browse: View {
                 VStack(spacing: 14) {
                     HStack {
                         Image(systemName: "magnifyingglass").foregroundStyle(Ink.sub)
-                        TextField("商户、类别、地点或金额", text: $term).submitLabel(.search)
+                        TextField("商户、类别、地点或金额", text: $term).submitLabel(.search).focused($searching)
                             .accessibilityLabel("搜索账单")
                         if !term.isEmpty {
                             Button {
@@ -124,14 +127,34 @@ struct Browse: View {
                     } else {
                         Text("共 \(filtered.count) 笔").font(.footnote).foregroundStyle(Ink.sub).frame(
                             maxWidth: .infinity, alignment: .leading)
-                        BillList(items: filtered, showDate: true, open: { edit = $0 })
+                        BillList(items: filtered, showDate: true) { bill in
+                            searching = false
+                            edit = bill
+                        }
                     }
                 }.screenMargins()
             }.scrollDismissesKeyboard(.interactively)
                 .sheetStyle().navigationTitle(category.map { $0.rawValue + "明细" } ?? "搜索账单")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-                .sheet(item: $edit) { bill in NavigationStack { ExpenseForm(initial: bill.draft, editing: bill) } }
+                .sheet(item: $edit, onDismiss: showDestination) { bill in
+                    NavigationStack {
+                        ExpenseForm(initial: bill.draft, editing: bill) {
+                            destination = (bill.occurredAt, bill.id)
+                            edit = nil
+                        }
+                    }
+                }
         }
+    }
+
+    // Wait for the editor to close before dismissing the search or category sheet.
+    private func showDestination() {
+        guard let destination else { return }
+        self.destination = nil
+        state.day = destination.day
+        state.billToReveal = destination.billID
+        state.tab = .ledger
+        dismiss()
     }
 }
 

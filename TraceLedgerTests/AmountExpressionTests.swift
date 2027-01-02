@@ -4,6 +4,28 @@ import XCTest
 @testable import TraceLedger
 
 final class AmountExpressionTests: XCTestCase {
+    func testEditingUsesTheActualExpenseAndNeverDeductsTwice() throws {
+        var draft = Receipt.local("商户名称 便利店\n实付金额 25.00\n退款金额 5.00").draft
+        XCTAssertEqual(draft.amountForEditing, "20.00")
+        draft.category = .market
+        XCTAssertEqual(draft.resolvingAmount("20.00"), draft)
+        XCTAssertEqual(draft.resolvingAmount("25-5"), draft)
+        let updated = try XCTUnwrap(draft.resolvingAmount("20.00-2.50"))
+        XCTAssertEqual(updated.cents, 1750)
+        XCTAssertEqual(updated.amountForEditing, "17.50")
+        XCTAssertEqual(updated.refund, "")
+        XCTAssertEqual(updated.category, .market)
+        XCTAssertNil(draft.resolvingAmount("20-"))
+    }
+
+    func testExistingZeroExpenseIsEditableWithoutAllowingNewZeroPayments() {
+        let old = Draft(product: "测试", amount: "16.00", refund: "16.00")
+        XCTAssertEqual(old.amountForEditing, "0.00")
+        XCTAssertEqual(old.resolvingAmount("0.00"), old)
+        XCTAssertEqual(old.resolvingAmount("8")?.cents, 800)
+        XCTAssertNil(Draft(product: "测试").resolvingAmount("0.00"))
+    }
+
     private func append(_ input: String, to text: String) -> AmountExpression.Edit? {
         AmountExpression.edit(text, replacing: NSRange(location: text.utf16.count, length: 0), with: input)
     }

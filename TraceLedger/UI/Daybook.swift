@@ -14,10 +14,24 @@ struct Daybook: View {
     }
 
     var body: some View {
+        ScrollViewReader { reader in
+            journal
+                .onChange(of: state.billToReveal, initial: true) { _, id in
+                    if id != nil { filter = nil }
+                }
+                .onChange(of: filter == nil ? state.billToReveal : nil, initial: true) { _, id in
+                    guard let id else { return }
+                    reader.scrollTo(id)
+                    state.billToReveal = nil
+                }
+        }
+    }
+
+    private var journal: some View {
         let day = state.day
         let items = bills.filter { $0.occurredAt.sameDay(day) }
         let visible = items.filter { filter == nil || $0.category == filter }
-        JournalPage(day: day, slide: slide) {
+        return JournalPage(day: day, slide: slide) {
             IconButton("搜索账单", "magnifyingglass") { state.open(.search) }
         } content: {
             TotalCard(
@@ -302,7 +316,6 @@ struct BillList: View {
             parts.append((place.candidate ? "候选地点 " : "") + place.place.displayName)
         }
         parts.append(state.masked ? "金额已隐藏" : "¥" + Money.string(bill.cents))
-        if bill.refunded > 0 { parts.append(bill.cents == 0 ? "已全退" : "部分退款") }
         return parts.joined(separator: "，")
     }
 }
@@ -338,8 +351,7 @@ struct BillRow: View {
                     Text(state.masked ? "¥••••" : "¥" + Money.string(bill.cents))
                         .font(.body.weight(.semibold)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.65)
-                    Text(bill.refunded > 0 ? (bill.cents == 0 ? "已全退" : "部分退款") : bill.kind)
-                        .font(.caption).foregroundStyle(bill.refunded > 0 ? Ink.positive : Ink.sub)
+                    Text(bill.kind).font(.caption).foregroundStyle(Ink.sub)
                 }.layoutPriority(1)
             }
         }.padding(.vertical, 10).frame(minHeight: 66).contentShape(Rectangle()).accessibilityElement(

@@ -74,9 +74,27 @@ struct MarkPlaceIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         guard let locations = AppState.shared.locations else { throw LedgerError.storage }
-        if let location, location.location == nil { throw LedgerError.timedOut }
-        try await locations.recordShortcut(location?.location, name: location?.name)
+        let fix = try location.map { placemark in
+            guard let fix = placemark.location else { throw LedgerError.timedOut }
+            return Self.deviceFix(from: fix, countryCode: placemark.isoCountryCode)
+        }
+        try await locations.recordShortcut(fix, name: location?.name)
         return .result()
+    }
+
+    // In mainland China the system shortcut supplies a map placemark in GCJ-02.
+    // Decode it before name reuse, POI lookup and storage, independently of the
+    // current basemap. A shortcut with no placemark uses Core Location directly.
+    static func deviceFix(from fix: CLLocation, countryCode: String?) -> CLLocation {
+        if let countryCode, !countryCode.isEmpty, countryCode.uppercased() != "CN" { return fix }
+        // The country code can be missing offline. fromAMap checks both ends
+        // against the coverage polygon and leaves outside coordinates alone.
+        let point = Point(lng: fix.coordinate.longitude, lat: fix.coordinate.latitude)
+        let device = point.fromAMap
+        guard device != point else { return fix }
+        return CLLocation(
+            coordinate: device.coordinate, altitude: fix.altitude, horizontalAccuracy: fix.horizontalAccuracy,
+            verticalAccuracy: fix.verticalAccuracy, timestamp: fix.timestamp)
     }
 }
 

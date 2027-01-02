@@ -4,8 +4,8 @@ import Observation
 import SwiftData
 
 extension Place {
-    // Both the shortcut placemark and Core Location supply a device fix.
-    // Keep the original precision, independent of the current map projection.
+    // Only accept device coordinates here. MarkPlaceIntent decodes its map
+    // placemark before entering the shared recording path.
     init(fix: CLLocation, at time: Date, name: String) {
         let point = Point(lng: fix.coordinate.longitude, lat: fix.coordinate.latitude)
         let accuracy = fix.horizontalAccuracy

@@ -120,7 +120,48 @@ final class ShortcutLocationTests: XCTestCase {
         XCTAssertNil(visit.place.amap)
     }
 
-    func testBackgroundIntentDoesNotChangeOpenScreen() async throws {
+    func testFirstShortcutQueriesOriginalMapPointAndKeepsFixMetadata() async throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        let now = Date()
+        let point = Point(lng: 117.12, lat: 39.12)
+        let map = point.forAMap
+        let supplied = CLLocation(
+            coordinate: map.coordinate, altitude: 8, horizontalAccuracy: 100,
+            verticalAccuracy: 15, timestamp: now.addingTimeInterval(-2))
+        let fix = MarkPlaceIntent.deviceFix(from: supplied, countryCode: nil)
+        XCTAssertEqual(fix.timestamp, supplied.timestamp)
+        XCTAssertEqual(fix.altitude, supplied.altitude)
+        XCTAssertEqual(fix.verticalAccuracy, supplied.verticalAccuracy)
+        try await locations.recordShortcut(fix, at: now) { query in
+            XCTAssertEqual(query.center.pair, map.pair)
+            let data = Data(#"{"status":"1","pois":[{"name":"图书馆","distance":"12"}]}"#.utf8)
+            return try JSONDecoder().decode(MapResponse.self, from: data)
+        }
+        let place = try XCTUnwrap(Ledger.previousIndependent(at: now, in: box.mainContext))
+        XCTAssertEqual(place.name, "图书馆")
+        XCTAssertEqual(place.device?.pair, point.pair)
+        XCTAssertEqual(place.amap?.pair, map.pair)
+        XCTAssertEqual(place.accuracy, 100)
+        XCTAssertEqual(place.observedAt, now)
+    }
+
+    func testShortcutLeavesOtherRegionsAndDirectDeviceFixesAlone() async throws {
+        let abroad = CLLocation(latitude: 37.566, longitude: 126.978)
+        XCTAssertTrue(MarkPlaceIntent.deviceFix(from: abroad, countryCode: nil) === abroad)
+        let raw = CLLocation(latitude: 39.12, longitude: 117.12)
+        XCTAssertTrue(MarkPlaceIntent.deviceFix(from: raw, countryCode: "HK") === raw)
+
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: true, storage: nil)
+        let time = Date()
+        let device = try await locations.current()
+        try await locations.recordShortcut(nil, at: time)
+        let place = try XCTUnwrap(Ledger.previousIndependent(at: time, in: box.mainContext))
+        XCTAssertEqual(place.device, Point(lng: device.coordinate.longitude, lat: device.coordinate.latitude))
+    }
+
+    func testBackgroundIntentNormalizesMapPlacemarkWithoutChangingOpenScreen() async throws {
         let app = AppState.shared
         try XCTSkipUnless(app.isolated)
         let context = try XCTUnwrap(app.container?.mainContext)
@@ -138,15 +179,34 @@ final class ShortcutLocationTests: XCTestCase {
         app.open(.manual)
         let openID = app.modal?.id
         XCTAssertFalse(MarkPlaceIntent.openAppWhenRun)
+        // Same physical fix, two inputs. The system action supplied a map
+        // placemark, while the in-app picker received raw device coordinates.
+        let device = Point(lng: 117.12, lat: 39.12)
+        let map = Point(lng: 117.12642767813, lat: 39.1211586145709)
+        let manual = Place(
+            fix: CLLocation(latitude: device.lat, longitude: device.lng),
+            at: Date().addingTimeInterval(-1), name: "晨光图书馆")
+        try Ledger.addVisit(manual, source: .manual, in: context)
         let intent = MarkPlaceIntent()
-        intent.location = MKPlacemark(coordinate: .init(latitude: 39.025, longitude: 117.1))
+        intent.location = MKPlacemark(coordinate: map.coordinate, addressDictionary: ["CountryCode": "CN"])
         _ = try await intent.perform()
         XCTAssertEqual(app.modal?.id, openID)
         XCTAssertEqual(app.tab, originalTab)
         XCTAssertEqual(app.day, originalDay)
         let newVisits = try context.fetch(FetchDescriptor<Visit>()).filter { !oldIDs.contains($0.id) }
-        XCTAssertEqual(newVisits.count, 1)
-        XCTAssertEqual(newVisits.first?.place.device, Point(lng: 117.1, lat: 39.025))
+        XCTAssertEqual(newVisits.count, 2)
+        let saved = try XCTUnwrap(newVisits.first { $0.origin == Source.shortcut.rawValue })
+        XCTAssertTrue(saved.reusedName)
+        XCTAssertEqual(saved.title, manual.name)
+        let pins = VisitTimeline(newVisits).pins
+        XCTAssertEqual(pins.count, 2)
+        for pin in pins {
+            XCTAssertEqual(pin.point.lng, device.lng, accuracy: 1e-8)
+            XCTAssertEqual(pin.point.lat, device.lat, accuracy: 1e-8)
+            let projected = MapDatum.gcj02.coordinate(for: pin.point)
+            XCTAssertEqual(projected.longitude, map.lng, accuracy: 1e-8)
+            XCTAssertEqual(projected.latitude, map.lat, accuracy: 1e-8)
+        }
     }
 
     func testPresetsPersistIndependentlyOfLegacyTracking() throws {

@@ -4,6 +4,19 @@ import XCTest
 @testable import TraceLedger
 
 final class JournalWeekTests: XCTestCase {
+    func testHeadingTakesPriorityOverRowsScrolledUnderIt() {
+        let row = JournalTarget.row(UUID())
+        let bounds: [JournalTarget: CGRect] = [
+            .heading: CGRect(x: 0, y: 0, width: 390, height: 56),
+            .week: CGRect(x: 18, y: -100, width: 354, height: 64),
+            row: CGRect(x: 18, y: 10, width: 354, height: 80),
+        ]
+        let heading = JournalTarget.hit(CGPoint(x: 100, y: 28), bounds: bounds)
+        XCTAssertEqual(heading, .heading)
+        XCTAssertEqual(heading.dayOffset(for: -100), 7)
+        XCTAssertEqual(JournalTarget.hit(CGPoint(x: 100, y: 68), bounds: bounds), row)
+    }
+
     @MainActor func testDayProgressFollowsTheDragWithoutCommittingASelection() throws {
         let app = AppState()
         let sunday = try XCTUnwrap(ImportDate().parse("2027/01/03 12:34"))

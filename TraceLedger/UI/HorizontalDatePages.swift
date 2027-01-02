@@ -6,6 +6,7 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
     @Binding var selection: Date
     let previous: Date?
     let next: Date?
+    var verticalPage: VerticalEdge? = nil
     @ViewBuilder let header: () -> Header
     @ViewBuilder let page: (Date, Bool) -> Page
 
@@ -17,14 +18,12 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             header()
+            // Only the scrollable content changes identity. Keep the header and gesture surface in place.
             ZStack(alignment: .topLeading) {
-                ForEach([selection, preview].compactMap { $0 }.sorted(), id: \.self) { date in
-                    let current = date == selection
-                    let origin: CGFloat = current ? 0 : date < selection ? -width : width
-                    page(date, current && preview == nil && !settling)
-                        .offset(x: origin + translation)
-                        .allowsHitTesting(current)
-                        .accessibilityHidden(!current)
+                switch verticalPage {
+                case .top: pages.transition(.move(edge: .top))
+                case .bottom: pages.transition(.move(edge: .bottom))
+                case nil: pages
                 }
             }.clipped()
         }
@@ -42,6 +41,19 @@ struct HorizontalDatePages<Header: View, Page: View>: View {
             width = size
         }
         .onDisappear { reset() }
+    }
+
+    private var pages: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach([selection, preview].compactMap { $0 }.sorted(), id: \.self) { date in
+                let current = date == selection
+                let origin: CGFloat = current ? 0 : date < selection ? -width : width
+                page(date, current && preview == nil && !settling)
+                    .offset(x: origin + translation)
+                    .allowsHitTesting(current)
+                    .accessibilityHidden(!current)
+            }
+        }
     }
 
     private func pan(_ phase: UIGestureRecognizer.State, dx: CGFloat, width: CGFloat, target: Date?) {

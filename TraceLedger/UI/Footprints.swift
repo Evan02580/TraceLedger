@@ -16,43 +16,40 @@ struct Footprints: View {
     var body: some View {
         let day = state.day
         let timeline = VisitTimeline(items)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                JournalHeader(day: day, slide: slide) {
-                    IconButton("一天回顾", "clock") { state.open(.recap) }
+        JournalPage(day: day, slide: slide) {
+            IconButton("一天回顾", "clock") { state.open(.recap) }
+        } content: {
+            VisitMap(pins: timeline.pins, open: { state.open(.visit($0)) })
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: 50).allowsHitTesting(false)
                 }
-                VisitMap(pins: timeline.pins, open: { state.open(.visit($0)) })
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        Color.clear.frame(height: 50).allowsHitTesting(false)
-                    }
-                    .frame(height: 216)
-                    .overlay(alignment: .topTrailing) {
-                        if !timeline.pins.isEmpty {
-                            IconButton("展开地图", "arrow.up.left.and.arrow.down.right", backed: true) {
-                                expanded = true
-                            }.padding(10)
-                        }
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        JournalAddButton(title: "记录位置") { state.open(.recordPlace) }
-                            .accessibilityIdentifier("mark")
-                            .padding(.trailing, 12).padding(.bottom, 8)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                HStack {
-                    Text("位置记录").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Text("\(items.count) 条记录").font(.subheadline).foregroundStyle(Ink.sub)
-                        .opacity(slide.amountOpacity)
-                }.frame(minHeight: 44).padding(.top, 8)
-                SlidingJournalRows(slide: slide, day: day) { date, isCurrent in
-                    if isCurrent {
-                        VisitDayRows(timeline: timeline)
-                    } else {
-                        AdjacentVisits(day: date)
+                .frame(height: 216)
+                .overlay(alignment: .topTrailing) {
+                    if !timeline.pins.isEmpty {
+                        IconButton("展开地图", "arrow.up.left.and.arrow.down.right", backed: true) {
+                            expanded = true
+                        }.padding(10)
                     }
                 }
-            }.screenMargins()
+                .overlay(alignment: .bottomTrailing) {
+                    JournalAddButton(title: "记录位置") { state.open(.recordPlace) }
+                        .accessibilityIdentifier("mark")
+                        .padding(.trailing, 12).padding(.bottom, 8)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            HStack {
+                Text("位置记录").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text("\(items.count) 条记录").font(.subheadline).foregroundStyle(Ink.sub)
+                    .opacity(slide.amountOpacity)
+            }.frame(minHeight: 44).padding(.top, 8)
+            SlidingJournalRows(slide: slide, day: day) { date, isCurrent in
+                if isCurrent {
+                    VisitDayRows(timeline: timeline)
+                } else {
+                    AdjacentVisits(day: date)
+                }
+            }
         }
         .journalPaging(slide: slide, day: day, rows: items.map(\.id)) { id in
             guard let visit = items.first(where: { $0.id == id }) else { return }

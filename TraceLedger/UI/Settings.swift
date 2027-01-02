@@ -8,17 +8,15 @@ struct Settings: View {
     var body: some View {
         @Bindable var app = state
         VStack(spacing: 0) {
+            Header("设置") { DemoTag() }.pageHeadingMargins()
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Header("设置") { DemoTag() }
-                    SettingsGroup {
-                        ForEach(SettingsPage.allCases, id: \.self) { page in
-                            NavigationRow(title: page.rawValue, symbol: page.symbol) {
-                                state.settingsPage = page
-                            }
+                SettingsGroup {
+                    ForEach(SettingsPage.allCases, id: \.self) { page in
+                        NavigationRow(title: page.rawValue, symbol: page.symbol) {
+                            state.settingsPage = page
                         }
                     }
-                }.screenMargins()
+                }.screenMargins(top: 18)
             }
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
                 Text(version).font(.footnote).foregroundStyle(Ink.sub).padding(.vertical, 16)

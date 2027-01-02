@@ -17,46 +17,43 @@ struct Daybook: View {
         let day = state.day
         let items = bills.filter { $0.occurredAt.sameDay(day) }
         let visible = items.filter { filter == nil || $0.category == filter }
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                JournalHeader(day: day, slide: slide) {
-                    IconButton("搜索账单", "magnifyingglass") { state.open(.search) }
-                }
-                TotalCard(
-                    day: day, total: items.reduce(0) { $0 + $1.cents }, month: bills.reduce(0) { $0 + $1.cents },
-                    count: items.count, amountOpacity: slide.amountOpacity)
-                PendingReceiptsRow()
-                Group {
-                    let header =
-                        textSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())
-                    header {
-                        Text("账单明细").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                        if !textSize.isAccessibilitySize { Spacer() }
-                        Menu {
-                            Picker("类别", selection: $filter) {
-                                Text("全部类别").tag(nil as Category?)
-                                ForEach(Category.allCases) { c in
-                                    Label(c.rawValue, systemImage: c.icon).tag(Optional(c))
-                                }
+        JournalPage(day: day, slide: slide) {
+            IconButton("搜索账单", "magnifyingglass") { state.open(.search) }
+        } content: {
+            TotalCard(
+                day: day, total: items.reduce(0) { $0 + $1.cents }, month: bills.reduce(0) { $0 + $1.cents },
+                count: items.count, amountOpacity: slide.amountOpacity)
+            PendingReceiptsRow()
+            Group {
+                let header =
+                    textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())
+                header {
+                    Text("账单明细").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    if !textSize.isAccessibilitySize { Spacer() }
+                    Menu {
+                        Picker("类别", selection: $filter) {
+                            Text("全部类别").tag(nil as Category?)
+                            ForEach(Category.allCases) { c in
+                                Label(c.rawValue, systemImage: c.icon).tag(Optional(c))
                             }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(filter?.rawValue ?? "全部类别")
-                                Image(systemName: "chevron.down").font(.caption.bold())
-                            }
-                            .font(.subheadline).foregroundStyle(filter == nil ? Ink.sub : palette.accent)
-                            .frame(minHeight: 44)
                         }
-                        .opacity(items.isEmpty ? 0 : 1)
-                        .disabled(items.isEmpty)
-                        .accessibilityHidden(items.isEmpty)
-                    }.frame(minHeight: 44).padding(.top, 8)
-                }
-                SlidingJournalRows(slide: slide, day: day) { date, isCurrent in
-                    BillDayRows(day: date, filter: isCurrent ? $filter : .constant(nil), showImport: bills.isEmpty)
-                }
-            }.screenMargins()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(filter?.rawValue ?? "全部类别")
+                            Image(systemName: "chevron.down").font(.caption.bold())
+                        }
+                        .font(.subheadline).foregroundStyle(filter == nil ? Ink.sub : palette.accent)
+                        .frame(minHeight: 44)
+                    }
+                    .opacity(items.isEmpty ? 0 : 1)
+                    .disabled(items.isEmpty)
+                    .accessibilityHidden(items.isEmpty)
+                }.frame(minHeight: 44).padding(.top, 8)
+            }
+            SlidingJournalRows(slide: slide, day: day) { date, isCurrent in
+                BillDayRows(day: date, filter: isCurrent ? $filter : .constant(nil), showImport: bills.isEmpty)
+            }
         }
         .journalPaging(slide: slide, day: day, rows: visible.map(\.id)) { id in
             if let bill = visible.first(where: { $0.id == id }) { state.deleteRecord(bill) }

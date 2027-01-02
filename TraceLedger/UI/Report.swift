@@ -9,19 +9,9 @@ struct Report: View {
     @State private var switching = false
 
     var body: some View {
-        // Each page owns its scroll view. Inserting a fresh page always lands at its top.
-        ZStack {
-            if period == .month {
-                ReportPager(period: .month, selection: $month, switchPage: switchPage)
-                    .transition(.move(edge: .top))
-            } else {
-                ReportPager(period: .year, selection: $year, switchPage: switchPage)
-                    .transition(.move(edge: .bottom))
-            }
-        }
-        .frame(maxWidth: 680)
-        .clipped()
-        .allowsHitTesting(!switching)
+        ReportPager(period: period, selection: period == .month ? $month : $year, switchPage: switchPage)
+            .frame(maxWidth: 680)
+            .allowsHitTesting(!switching)
     }
 
     private func switchPage(to destination: ReportPeriod, month detail: Date?) {
@@ -77,11 +67,13 @@ private struct ReportPager: View {
     var body: some View {
         let previous = earlier.first?.occurredAt
         let next = later.first?.occurredAt
-        HorizontalDatePages(selection: $selection, previous: previous, next: next) {
+        HorizontalDatePages(
+            selection: $selection, previous: previous, next: next, verticalPage: period == .month ? .top : .bottom
+        ) {
             ReportHeader(period: period, selection: $selection, previous: previous, next: next) {
                 switchPage(period.other, nil)
             }
-            .padding(.horizontal, 18).padding(.top, 8)
+            .pageHeadingMargins()
         } page: { date, active in
             ScrollView {
                 ReportContent(period: period, date: date) { switchPage(.month, $0) }
@@ -155,6 +147,7 @@ private struct ReportHeader: View {
     let switchPage: () -> Void
 
     var body: some View {
+        let current = period.contains(.now, in: selection)
         let layout =
             textSize >= .xxLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
@@ -162,10 +155,10 @@ private struct ReportHeader: View {
             Button {
                 expanded = true
             } label: {
-                HStack(spacing: 8) {
-                    Text(selection.label(period.titleFormat))
-                        .font(.system(size: titleSize, weight: .bold)).lineLimit(1).minimumScaleFactor(0.65)
-                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold))
+                ViewThatFits(in: .horizontal) {
+                    dateTitle(size: titleSize)
+                    dateTitle(size: titleSize * 0.82)
+                    dateTitle(size: titleSize * 0.65)
                 }
                 .frame(minHeight: 44)
             }
@@ -186,25 +179,40 @@ private struct ReportHeader: View {
                     .presentationCompactAdaptation(.popover)
             }
             HStack(spacing: 10) {
-                if period.contains(.now, in: selection) { DemoTag() }
-                Spacer(minLength: 0)
-                if !period.contains(.now, in: selection) {
-                    Button(period.returnLabel) { selection = .now }
-                        .font(.subheadline.bold()).foregroundStyle(palette.accent)
-                        .fixedSize()
-                        .frame(minWidth: 44, minHeight: 44)
+                ZStack(alignment: .trailing) {
+                    if current {
+                        DemoTag().frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Button {
+                            selection = .now
+                        } label: {
+                            HStack(spacing: 0) {
+                                Text("本")
+                                periodGlyph(period)
+                            }
+                            .fixedSize().frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(period.returnLabel)
+                        .transition(.opacity)
+                    }
                 }
+                .frame(minWidth: 44, maxWidth: .infinity, alignment: .trailing)
                 Button(action: switchPage) {
-                    Text(period.switchLabel)
-                        .font(.subheadline.bold()).foregroundStyle(palette.accent)
-                        .fixedSize()
-                        .padding(.horizontal, 14).frame(minHeight: 34)
-                        .background(palette.chip, in: Capsule())
-                        .frame(minHeight: 44)
+                    HStack(spacing: 0) {
+                        periodGlyph(period.other)
+                        Text("视图")
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 14).frame(minHeight: 34)
+                    .background(palette.chip, in: Capsule())
+                    .frame(minHeight: 44)
                 }
                 .buttonStyle(Press())
+                .accessibilityLabel(period.switchLabel)
                 .accessibilityHint(period == .month ? "也可以在月报底部上滑" : "也可以在年报顶部下滑")
             }
+            .font(.subheadline.bold()).foregroundStyle(palette.accent)
             .fixedSize(horizontal: false, vertical: true)
         }
         .contentShape(Rectangle())
@@ -214,6 +222,30 @@ private struct ReportHeader: View {
                 guard abs(dy) > abs(drag.translation.width) * 1.45 else { return }
                 if period == .month ? dy < -80 : dy > 80 { switchPage() }
             })
+    }
+
+    private func dateTitle(size: CGFloat) -> some View {
+        // Reserve the full title width so that neither the year nor the buttons resize as the month folds.
+        let monthly = period == .month
+        return HStack(spacing: 0) {
+            Text(selection.label("yyyy年"))
+            Text(selection.label("M月"))
+                .mask { Rectangle().scaleEffect(x: monthly ? 1 : 0, anchor: .leading) }
+                .opacity(monthly ? 1 : 0)
+                .padding(.trailing, 22)
+                .overlay(alignment: monthly ? .trailing : .leading) {
+                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold))
+                        .frame(width: 14).padding(.leading, 8)
+                }
+        }
+        .font(.system(size: size, weight: .bold)).monospacedDigit().fixedSize()
+    }
+
+    private func periodGlyph(_ value: ReportPeriod) -> some View {
+        ZStack {
+            Text("年").opacity(value == .year ? 1 : 0)
+            Text("月").opacity(value == .month ? 1 : 0)
+        }
     }
 }
 

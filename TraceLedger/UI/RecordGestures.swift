@@ -3,21 +3,20 @@ import SwiftUI
 
 /// Choose just one action from the initial touch, even if the finger later crosses a divider.
 enum JournalTarget: Hashable {
-    case week
+    case heading, week
     case row(UUID)
     case day
 
     static func hit(_ start: CGPoint, bounds: [JournalTarget: CGRect]) -> Self {
+        // A scrolled-off row may still report a frame underneath the fixed heading.
+        for target in [Self.heading, .week] {
+            if let frame = bounds[target], start.y >= frame.minY, start.y <= frame.maxY { return target }
+        }
         for (region, frame) in bounds {
-            switch region {
-            case .week:
-                if start.y >= frame.minY && start.y <= frame.maxY { return .week }
-            case .row:
-                // The strip around the separator belongs to day navigation, never deletion.
-                if frame.insetBy(dx: 0, dy: min(9, max(0, (frame.height - 44) / 2))).contains(start) {
-                    return region
-                }
-            case .day: break
+            guard case .row = region else { continue }
+            // The strip around the separator belongs to day navigation, never deletion.
+            if frame.insetBy(dx: 0, dy: min(9, max(0, (frame.height - 44) / 2))).contains(start) {
+                return region
             }
         }
         return .day
@@ -28,7 +27,7 @@ enum JournalTarget: Hashable {
         let direction = delta < 0 ? 1 : -1
         switch self {
         case .day: return direction
-        case .week: return 7 * direction
+        case .heading, .week: return 7 * direction
         case .row: return delta > 0 ? -1 : 0
         }
     }

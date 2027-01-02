@@ -113,8 +113,12 @@ struct Panel: ViewModifier {
 
 extension View {
     func panel(_ padding: CGFloat = 16) -> some View { modifier(Panel(padding: padding)) }
-    func screenMargins() -> some View {
-        self.padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 24)
+    func pageHeadingMargins() -> some View {
+        self.padding(.horizontal, 18).padding(.top, 8)
+            .frame(maxWidth: 680).frame(maxWidth: .infinity)
+    }
+    func screenMargins(top: CGFloat = 8) -> some View {
+        self.padding(.horizontal, 18).padding(.top, top).padding(.bottom, 24)
             .frame(maxWidth: 680).frame(maxWidth: .infinity)
     }
     func sheetStyle() -> some View { modifier(SheetStyle()) }

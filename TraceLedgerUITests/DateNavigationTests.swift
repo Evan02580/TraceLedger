@@ -86,6 +86,40 @@ final class DateNavigationTests: XCTestCase {
         XCTAssertFalse(monthFocus.exists)
     }
 
+    func testHistoricalReportKeepsHeaderAndBothButtonsInPlace() {
+        app.launchArguments.append("-report")
+        app.launch()
+        let month = app.buttons["reportMonth"].firstMatch
+        XCTAssertTrue(month.waitForExistence(timeout: 5))
+        month.tap()
+        let year = Calendar.current.component(.year, from: Date()) - 1
+        app.buttons["\(year)年6月"].firstMatch.tap()
+        let reset = app.buttons["本月"].firstMatch
+        let toggle = app.buttons["年视图"].firstMatch
+        XCTAssertTrue(reset.waitForExistence(timeout: 4))
+        let frames = [month, reset, toggle].map(\.frame)
+
+        func checkHeader(_ identifiers: [String], line: UInt = #line) {
+            for (index, identifier) in identifiers.enumerated() {
+                let item = app.buttons[identifier].firstMatch
+                XCTAssertTrue(item.waitForExistence(timeout: 3), line: line)
+                XCTAssertEqual(item.frame.minX, frames[index].minX, accuracy: 1, line: line)
+                XCTAssertEqual(item.frame.midY, frames[index].midY, accuracy: 1, line: line)
+                if index > 0 { XCTAssertEqual(item.frame.width, frames[index].width, accuracy: 1, line: line) }
+            }
+        }
+
+        dragVertically(from: 0.73, by: -app.frame.height * 0.45)
+        checkHeader(["reportYear", "本年", "月视图"])
+        XCTAssertEqual(app.buttons["reportYear"].firstMatch.label, "\(year)年")
+        app.buttons["月视图"].firstMatch.tap()
+        checkHeader(["reportMonth", "本月", "年视图"])
+        XCTAssertEqual(month.label, "\(year)年6月")
+        reset.tap()
+        XCTAssertTrue(reset.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(toggle.frame.midX, frames[2].midX, accuracy: 1)
+    }
+
     func testExpandedDailyDetailsScrollBeforeChangingPage() {
         app.launchArguments.append("-report")
         app.launch()

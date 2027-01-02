@@ -1,7 +1,29 @@
 import SwiftData
 import SwiftUI
 
-struct JournalHeader<Actions: View>: View {
+struct JournalPage<Actions: View, Content: View>: View {
+    let day: Date
+    let slide: JournalSlide
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            JournalHeader(day: day, slide: slide, actions: actions)
+                .pageHeadingMargins()
+                .swipeRegion(.heading)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    JournalWeeks(day: day, slide: slide)
+                        .swipeRegion(.week).padding(.bottom, 12)
+                    content()
+                }.screenMargins(top: 0)
+            }
+        }
+    }
+}
+
+private struct JournalHeader<Actions: View>: View {
     @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
     @Environment(\.dynamicTypeSize) private var textSize
@@ -11,43 +33,40 @@ struct JournalHeader<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
-        VStack(spacing: 0) {
-            let layout =
-                textSize >= .xxLarge
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                Button {
-                    state.open(.calendar)
-                } label: {
-                    HStack(alignment: .center, spacing: 8) {
-                        ViewThatFits(in: .horizontal) {
-                            RollingDate(day: day, slide: slide).font(.system(size: titleSize, weight: .bold))
-                            RollingDate(day: day, slide: slide).font(.system(size: titleSize * 0.72, weight: .bold))
-                        }
-                        Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold))
-                    }.frame(minHeight: 44)
-                }
-                .accessibilityLabel("\(day.label("yyyy年M月d日 EEEE"))，选择日期")
-                .buttonStyle(Press())
-                HStack(spacing: 2) {
-                    if Calendar.current.isDateInToday(day) || textSize >= .xxLarge { DemoTag() }
-                    Spacer(minLength: 0)
-                    if state.journalWeekOffset != 0 {
-                        Button(day.sameDay(.now) ? "今天" : "返回") { state.journalWeekOffset = 0 }
-                            .font(.subheadline.bold()).foregroundStyle(palette.accent)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityHint("回到选中日期所在的周")
-                    } else if !Calendar.current.isDateInToday(day) {
-                        Button("今天") { state.day = Date() }
-                            .font(.subheadline.bold()).foregroundStyle(palette.accent).frame(
-                                minWidth: 44, minHeight: 44)
+        let layout =
+            textSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            Button {
+                state.open(.calendar)
+            } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    ViewThatFits(in: .horizontal) {
+                        RollingDate(day: day, slide: slide).font(.system(size: titleSize, weight: .bold))
+                        RollingDate(day: day, slide: slide).font(.system(size: titleSize * 0.72, weight: .bold))
                     }
-                    actions()
+                    Image(systemName: "chevron.down").font(.system(size: 14, weight: .bold))
+                }.frame(minHeight: 44)
+            }
+            .accessibilityLabel("\(day.label("yyyy年M月d日 EEEE"))，选择日期")
+            .buttonStyle(Press())
+            HStack(spacing: 2) {
+                if Calendar.current.isDateInToday(day) || textSize >= .xxLarge { DemoTag() }
+                Spacer(minLength: 0)
+                if state.journalWeekOffset != 0 {
+                    Button(day.sameDay(.now) ? "今天" : "返回") { state.journalWeekOffset = 0 }
+                        .font(.subheadline.bold()).foregroundStyle(palette.accent)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityHint("回到选中日期所在的周")
+                } else if !Calendar.current.isDateInToday(day) {
+                    Button("今天") { state.day = Date() }
+                        .font(.subheadline.bold()).foregroundStyle(palette.accent).frame(
+                            minWidth: 44, minHeight: 44)
                 }
-            }.padding(.bottom, 9)
-            JournalWeeks(day: day, slide: slide)
-        }.swipeRegion(.week).padding(.bottom, 12)
+                actions()
+            }
+        }.padding(.bottom, 9)
     }
 }
 

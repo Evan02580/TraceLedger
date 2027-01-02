@@ -69,47 +69,48 @@ final class MapDatumTests: XCTestCase {
     }
 
     @MainActor
-    func testBackgroundPresetLabelsWithoutMovingFixOrRepeatingLookup() async throws {
+    func testBackgroundMatchUsesDeviceCoordinatesAndPreservesActualFixesWithoutLookup() async throws {
         let box = try Ledger.container(memory: true)
         let context = box.mainContext
         let locations = Locations(context: context, demo: false, storage: nil)
-        locations.preferred = "晨光图书馆"
+        let pin = MapDatum.gcj02.coordinate(for: Point(lng: sample.lng, lat: sample.lat + 0.0003))
+        let center = MapDatum.gcj02.devicePoint(for: pin)
+        locations.saveResident(ResidentPlace(name: "晨光图书馆", center: center, radius: 50))
         let now = try XCTUnwrap(
             Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
-        var requests = 0
-        let service: PlaceMatcher.Lookup = { query in
-            requests += 1
-            XCTAssertEqual(query.center, self.sample.forAMap)
-            let data = Data(
-                #"{"status":"1","pois":[{"name":"无关便利店","location":"117.1264,39.1210","distance":18},{"name":"晨光图书馆","location":"117.127,39.122","distance":105}]}"#
-                    .utf8)
-            return try JSONDecoder().decode(MapResponse.self, from: data)
-        }
         for index in 0...2 {
             let time = now.addingTimeInterval(Double(index) * 60)
             let next = Point(lng: sample.lng, lat: sample.lat + Double(index) * 0.0001)
-            try await locations.recordShortcut(fix(next, at: time), name: "系统地名", at: time, using: service)
+            let supplied = fix(next.forAMap, at: time.addingTimeInterval(-2))
+            let device = MarkPlaceIntent.deviceFix(from: supplied, countryCode: "CN")
+            try await locations.recordShortcut(device, name: "系统地名", at: time) { _ in
+                XCTFail("常驻点命中后不应查询高德")
+                throw LedgerError.network
+            }
         }
         let saved = try context.fetch(FetchDescriptor<Visit>(sortBy: [SortDescriptor(\Visit.observedAt)]))
-        XCTAssertEqual(requests, 1)
         XCTAssertEqual(saved.map(\.title), ["晨光图书馆", "晨光图书馆"])
         XCTAssertEqual(saved.map(\.reusedName), [false, true])
-        XCTAssertEqual(saved.first?.place.device, sample)
-        XCTAssertEqual(saved.last?.place.device, Point(lng: sample.lng, lat: sample.lat + 0.0002))
+        XCTAssertEqual(saved.map(\.observedAt), [now, now.addingTimeInterval(120)])
+        XCTAssertEqual(saved.first?.place.device?.pair, sample.pair)
+        XCTAssertEqual(saved.last?.place.device?.pair, Point(lng: sample.lng, lat: sample.lat + 0.0002).pair)
         for row in saved { XCTAssertEqual(row.place.amap, row.place.device?.forAMap) }
     }
 
     @MainActor
-    func testOfflineShortcutUsesSystemPlaceForPresetAndKeepsUnnamedFix() async throws {
+    func testOfflineShortcutMatchesAbroadAndKeepsSystemNameOrUnnamedFixOutside() async throws {
         let box = try Ledger.container(memory: true)
         let locations = Locations(context: box.mainContext, demo: false, storage: nil)
-        locations.preferred = "晨光图书馆、北园9号楼"
+        let abroad = Point(lng: 126.978, lat: 37.566)
+        locations.saveResident(ResidentPlace(name: "北园9号楼", center: abroad, radius: 30))
         let now = Date()
-        try await locations.recordShortcut(fix(sample), name: "北园9栋", at: now)
-        try await locations.recordShortcut(fix(.init(lng: 117.1, lat: 39.13)), at: now.addingTimeInterval(60))
+        try await locations.recordShortcut(fix(abroad), name: "路口", at: now)
+        try await locations.recordShortcut(fix(sample), name: "北园9栋", at: now.addingTimeInterval(60))
+        try await locations.recordShortcut(fix(.init(lng: 117.1, lat: 39.13)), at: now.addingTimeInterval(120))
         let rows = try box.mainContext.fetch(FetchDescriptor<Visit>(sortBy: [SortDescriptor(\Visit.observedAt)]))
-        XCTAssertEqual(rows.map(\.title), ["北园9号楼", ""])
-        XCTAssertEqual(rows.first?.place.matchedPreset, true)
-        XCTAssertTrue(rows.allSatisfy { $0.place.device != nil && $0.place.amap == nil })
+        XCTAssertEqual(rows.map(\.title), ["北园9号楼", "北园9栋", ""])
+        XCTAssertEqual(rows.map(\.matchedPreset), [true, false, false])
+        XCTAssertEqual(rows.first?.place.device, abroad)
+        XCTAssertTrue(rows.dropFirst().allSatisfy { $0.place.device != nil && $0.place.amap == nil })
     }
 }

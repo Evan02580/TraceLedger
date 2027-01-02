@@ -8,7 +8,7 @@ final class ReceiptPromptUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-settings", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        app.buttons["服务配置"].firstMatch.tap()
+        app.buttons["外部服务配置"].firstMatch.tap()
         let row = app.buttons["自定义提示词"].firstMatch
         let image = app.segmentedControls.buttons["图片记账"].firstMatch
         let text = app.segmentedControls.buttons["文字记账"].firstMatch

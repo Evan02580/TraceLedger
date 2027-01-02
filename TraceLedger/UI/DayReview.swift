@@ -128,7 +128,7 @@ private struct DayEventRow: View {
             if let bill = visit.bill {
                 return "关联 " + bill.occurredAt.label("M/d HH:mm") + " 的" + bill.product
             }
-            return visit.origin + "记录" + (visit.reusedName ? " · 沿用名称" : visit.matchedPreset ? " · 预设地点" : "")
+            return visit.recordingSummary
         }
     }
 

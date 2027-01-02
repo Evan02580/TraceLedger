@@ -101,7 +101,10 @@ struct JournalHome: View {
                 case .recap: DayReview()
                 case .capture(let input): CaptureEntry(input: input)
                 case .visit(let id): VisitDetail(id: id)
-                case .sampling: Sampling()
+                case .resident(let place, let pending):
+                    PlacePicker(resident: place, suggestedName: pending ?? "") { saved in
+                        state.locations?.saveResident(saved, replacing: pending)
+                    }
                 case .recordPlace:
                     PlacePicker(initial: nil, independent: true) { point in
                         try state.saveManualVisit(point)

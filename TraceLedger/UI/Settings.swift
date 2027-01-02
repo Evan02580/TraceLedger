@@ -38,10 +38,12 @@ private struct SettingsDetail: View {
 
     var body: some View {
         @Bindable var manager = locations
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                switch page {
-                case .services:
+        Group {
+            switch page {
+            case .residents:
+                ResidentSettings()
+            case .services:
+                options {
                     if state.isolated {
                         Message(text: "预览中不读取或保存真实密钥。", symbol: "lock")
                     }
@@ -51,10 +53,11 @@ private struct SettingsDetail: View {
                     }
                     SettingsGroup(dividerInset: 0) {
                         ServicePanel(kind: .amap)
-                        NavigationRow(title: "优先匹配的地点", symbol: "mappin.and.ellipse") { state.open(.sampling) }
                     }
                     Message(text: "密钥保存在本机钥匙串。移除后恢复本机处理，已存记录不受影响。", symbol: "key")
-                case .appearance:
+                }
+            case .appearance:
+                options {
                     SettingsGroup {
                         NavigationRow(
                             title: "账本封面", symbol: "photo",
@@ -63,7 +66,9 @@ private struct SettingsDetail: View {
                         ThemePicker()
                         AppearanceToggle()
                     }
-                case .shortcuts:
+                }
+            case .shortcuts:
+                options {
                     SettingsGroup {
                         ShortcutRow(kind: .receipt)
                         ShortcutRow(kind: .location)
@@ -75,7 +80,9 @@ private struct SettingsDetail: View {
                             explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。高德匹配到 500 米内的商户后，随账单保存位置。仅后台快捷指令发送位置通知。"
                         )
                     }
-                case .records:
+                }
+            case .records:
+                options {
                     SettingsGroup {
                         NavigationRow(title: "导入账单和位置", symbol: "square.and.arrow.down") { state.open(.transfer) }
                         NavigationRow(title: "导出账单和位置", symbol: "square.and.arrow.up", detail: "Excel / CSV") {
@@ -84,14 +91,20 @@ private struct SettingsDetail: View {
                         NavigationRow(title: "批量删除记录", symbol: "trash", destructive: true) { state.open(.cleanup) }
                     }
                 }
-            }.screenMargins()
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) {
             SettingsBar(title: page.rawValue).background(palette.canvas.ignoresSafeArea(edges: .top))
         }
         .background(palette.canvas.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func options(@ViewBuilder content: () -> some View) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18, content: content).screenMargins()
+        }
+        .scrollDismissesKeyboard(.interactively)
     }
 }
 
@@ -459,7 +472,7 @@ extension Secret {
         case .deepSeek:
             "使用 deepseek-flash 整理账单。启用后会发送账单文字、当前时间和对应提示词，原始图片留在本机。测试使用虚构消费和默认提示词。测试和识别都可能产生 API 费用。"
         case .amap:
-            "使用高德 Web 服务密钥。查找地点时会发送转换后的坐标和查询词，例如预设地点或商户名。测试使用固定坐标，不会获取当前位置。"
+            "使用高德 Web 服务密钥。查询附近地点时发送转换后的坐标，查找商户时还会发送商户名。常驻点在本机匹配。测试使用固定坐标。"
         }
     }
 }

@@ -1,66 +1,91 @@
+import CoreLocation
+import SwiftData
 import XCTest
 
 @testable import TraceLedger
 
 final class PlaceTests: XCTestCase {
-    struct Fixture: Decodable {
-        struct Example: Decodable {
-            struct Expected: Decodable {
-                var time: String
-                var poi: String
-                var lng: Double
-                var lat: Double
-            }
-            var name: String
-            var preferred: String
-            var responses: [String: MapResponse]
-            var expectedQueries: [String]
-            var expectedRecord: Expected?
-        }
-        var time: String
-        var deviceLocation: Point
-        var cases: [Example]
+    @MainActor
+    func testClosestContainingCenterWinsAndOnlyTiesFollowListOrder() throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        let fix = Point(lng: 117, lat: 39)
+        let campus = ResidentPlace(name: "学校", center: Point(lng: 117, lat: 39.0012), radius: 500)
+        let gate = ResidentPlace(name: "东门", center: Point(lng: 117, lat: 39.0002), radius: 10)
+        let library = ResidentPlace(name: "图书馆", center: Point(lng: 117, lat: 39.0004), radius: 50)
+        let lobby = ResidentPlace(name: "大厅", center: library.center, radius: 100)
+        for place in [campus, gate, library, lobby] { locations.saveResident(place) }
+
+        // The nearest center (gate) is outside its radius. Both the library and lobby
+        // contain this fix and beat the larger campus despite coming after it.
+        XCTAssertEqual(locations.residentPlace(at: fix), library)
+        locations.moveResidents(from: IndexSet(integer: 3), to: 2)
+        XCTAssertEqual(locations.residentPlace(at: fix), lobby)
+        XCTAssertEqual(locations.residentPlace(at: gate.center), gate)
+        XCTAssertEqual(locations.residentPlace(at: campus.center), campus)
+        XCTAssertNil(locations.residentPlace(at: Point(lng: 117, lat: 39.02)))
     }
 
-    func testAll45ShortcutSamples() async throws {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "location_cases", withExtension: "json"))
-        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
-        XCTAssertEqual(fixture.cases.count, 45)
-        for sample in fixture.cases {
-            var queries = [String]()
-            let match = try await PlaceMatcher.independent(
-                device: fixture.deviceLocation, preferred: sample.preferred
-            ) { request in
-                XCTAssertEqual(request.limit, request.keyword == nil ? 1 : 25)
-                XCTAssertEqual(request.radius, 200)
-                let label = request.keyword ?? "fallback"
-                queries.append(label)
-                return try XCTUnwrap(sample.responses[label], sample.name)
-            }
-            XCTAssertEqual(queries, sample.expectedQueries, sample.name)
-            XCTAssertEqual(match?.title, sample.expectedRecord?.poi, sample.name)
-            if let value = sample.expectedRecord {
-                XCTAssertEqual(fixture.time, value.time)
-                let spot = try XCTUnwrap(match)
-                XCTAssertEqual(spot.location.lng, value.lng, accuracy: 1e-10, sample.name)
-                XCTAssertEqual(spot.location.lat, value.lat, accuracy: 1e-10, sample.name)
-                XCTAssertEqual(spot.isPreset, queries.last != "fallback", sample.name)
-            }
+    @MainActor
+    func testRadiusIncludesBoundaryAndEditsUseActualDistance() throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        let fix = Point(lng: 117, lat: 39)
+        let center = Point(lng: 117, lat: 39.001)
+        let distance = CLLocation(latitude: fix.lat, longitude: fix.lng)
+            .distance(from: CLLocation(latitude: center.lat, longitude: center.lng))
+        var place = ResidentPlace(name: "公园", center: center, radius: distance)
+        locations.saveResident(place)
+        XCTAssertEqual(locations.residentPlace(at: fix), place)
+        place.radius -= 0.01
+        locations.saveResident(place)
+        XCTAssertNil(locations.residentPlace(at: fix))
+        XCTAssertEqual(locations.residentPlace(at: center), place)
+    }
+
+    @MainActor
+    func testInvalidResidentCannotOverwriteAnExistingPlace() throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        let point = Point(lng: 117, lat: 39)
+        let valid = ResidentPlace(name: "公园", center: point, radius: 200)
+        locations.saveResident(valid)
+        let invalid: [(String, Point, Double)] = [
+            ("  ", point, 100), ("北门", Point(lng: .nan, lat: 39), 100),
+            ("北门", Point(lng: 181, lat: 39), 100), ("北门", Point(lng: 117, lat: -91), 100),
+            ("北门", point, 9), ("北门", point, 501), ("北门", point, .infinity),
+        ]
+        for (name, center, radius) in invalid {
+            locations.saveResident(ResidentPlace(id: valid.id, name: name, center: center, radius: radius))
+            XCTAssertEqual(locations.residentPlaces, [valid])
         }
     }
 
-    func testCampusQualifierRequiresTheSameSchoolAndWholeBuildingName() {
-        let preset = "晨光大学西区公寓"
-        XCTAssertTrue(PlaceMatcher.sameBuilding(preset, "晨光大学（东湖校区）西区公寓"))
-        XCTAssertTrue(PlaceMatcher.sameBuilding("晨光大学9号楼", "晨光大学东湖校区9栋"))
-        for other in [
-            "晨光大学东湖校区西区公寓水房", "晨光大学东湖校区东区公寓", "星河大学东湖校区西区公寓",
-            "西区公寓快递柜", "晨光大学东湖分部西区公寓",
-        ] {
-            XCTAssertFalse(PlaceMatcher.sameBuilding(preset, other), other)
+    func testIndependentLookupQueriesOnlyNearestPOIAndValidatesTheResponse() async throws {
+        let device = Point(lng: 117, lat: 39)
+        let samples: [(String, String?)] = [
+            (#"{"status":"1","pois":[{"name":" 公园 ","distance":"0","location":"117.5,39.5"}]}"#, "公园"),
+            (#"{"status":"1","pois":[{"name":"公园","distance":199.99}]}"#, "公园"),
+            (#"{"status":"1","pois":[{"name":"公园","distance":"200.0"}]}"#, "公园"),
+            (#"{"status":"0","pois":[{"name":"公园","distance":20}]}"#, nil),
+            (#"{"status":"1","pois":[]}"#, nil),
+            (#"{"status":"1","pois":[{"name":"公园","distance":"200.01"}]}"#, nil),
+            (#"{"status":"1","pois":[{"name":"公园","distance":-1}]}"#, nil),
+            (#"{"status":"1","pois":[{"name":"公园","distance":"abc"}]}"#, nil),
+            (#"{"status":"1","pois":[{"name":"公园"}]}"#, nil),
+            (#"{"status":"1","pois":[{"name":"  ","distance":"10"}]}"#, nil),
+            (#"{"status":"1","pois":[{"distance":"10"}]}"#, nil),
+        ]
+        for (json, expected) in samples {
+            var requests: [NearbyQuery] = []
+            let match = try await PlaceMatcher.independent(device: device) { request in
+                requests.append(request)
+                return try JSONDecoder().decode(MapResponse.self, from: Data(json.utf8))
+            }
+            XCTAssertEqual(requests, [.init(center: device.forAMap, keyword: nil, radius: 200, limit: 1)])
+            XCTAssertEqual(match?.title, expected, json)
+            if let match { XCTAssertEqual(match.location, device.forAMap, json) }
         }
-        XCTAssertFalse(PlaceMatcher.sameBuilding("晨光大学南湖校区西区公寓", "晨光大学东湖校区西区公寓"))
-        XCTAssertFalse(PlaceMatcher.sameBuilding("晨光大学9号楼", "晨光大学东湖校区19栋"))
     }
 
     func testMercantileSearchUsesSampleAndAddress() async throws {

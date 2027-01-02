@@ -49,9 +49,8 @@ struct MapResponse: Decodable {
     struct Candidate: Decodable {
         var name: String?
         var distance: String?
-        var location: String?
         var address: String?
-        enum CodingKeys: CodingKey { case name, distance, location, address }
+        enum CodingKeys: CodingKey { case name, distance, address }
 
         init(from decoder: Decoder) throws {
             let d = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,7 +59,6 @@ struct MapResponse: Decodable {
             if distance == nil, let meters = try? d.decode(Double.self, forKey: .distance) {
                 distance = String(meters)
             }
-            location = try? d.decode(String.self, forKey: .location)
             // AMap can also send [] or null for an empty address.
             address = try? d.decode(String.self, forKey: .address)
         }
@@ -70,14 +68,6 @@ struct MapResponse: Decodable {
                 let meters = Double(value)
             else { return false }
             return (0...radius).contains(meters)
-        }
-
-        var point: Point? {
-            guard let pair = location?.split(separator: ",", omittingEmptySubsequences: false),
-                pair.count == 2, let lon = Double(pair[0]), let lat = Double(pair[1])
-            else { return nil }
-            let value = Point(lng: lon, lat: lat)
-            return value.valid ? value : nil
         }
     }
 }
@@ -114,7 +104,6 @@ struct NearbyQuery: Equatable {
 struct Match {
     let title: String
     let location: Point
-    let isPreset: Bool
 }
 
 enum PlaceMatcher {
@@ -133,6 +122,7 @@ enum PlaceMatcher {
 
     static func reusingName(from previous: Place?, for current: Place) -> Place? {
         guard let previous, !previous.name.trimmed.isEmpty, !previous.candidate,
+            previous.residentID == current.residentID,
             let newPoint = current.device, previous.observedAt <= current.observedAt,
             nearby(previous.device, newPoint)
         else { return nil }
@@ -145,55 +135,14 @@ enum PlaceMatcher {
         return place
     }
 
-    static func sameBuilding(_ preference: String, _ candidate: String) -> Bool {
-        func normalize(_ name: String) -> String {
-            name.lowercased().replacingOccurrences(of: #"[^\p{L}\p{N}]"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: "号楼|栋|幢|座", with: "楼", options: .regularExpression)
-        }
-        let target = normalize(candidate)
-        let expected = normalize(preference)
-        // AMap's keyword search is fuzzy. A matching building suffix alone (or
-        // no building suffix) is insufficient evidence of a preferred place.
-        guard !expected.isEmpty else { return false }
-        if !target.contains(expected) {
-            // AMap can insert the campus between a school and a building. Only
-            // accept the entire remaining name, never a facility inside it.
-            guard !expected.contains("校区"),
-                let match = target.wholeMatch(of: #/(.+?(?:大学|学院|学校|中学|小学)).+?校区(.+)/#),
-                match.1 + match.2 == expected
-            else { return false }
-        }
-        let markers = expected.matches(of: #/\d+楼|[a-z](?:区|楼)/#)
-        return markers.allSatisfy { m in
-            target.range(of: "(?<![0-9a-z])" + m.0, options: .regularExpression) != nil
-        }
-    }
-
-    static func presets(_ input: String) -> [String] {
-        var seen = Set<String>()
-        return input.components(separatedBy: CharacterSet(charactersIn: "、，,\n"))
-            .map { $0.trimmed }.filter { !$0.isEmpty && seen.insert($0).inserted }
-    }
-
-    static func independent(device: Point, preferred: String, lookup: Lookup) async throws -> Match? {
+    static func independent(device: Point, lookup: Lookup) async throws -> Match? {
         let center = device.forAMap
-        for name in presets(preferred) {
-            try Task.checkCancellation()
-            let response = try await lookup(.init(center: center, keyword: name, radius: 200, limit: 25))
-            guard response.status == "1" else { continue }
-            for candidate in response.pois ?? [] {
-                guard candidate.within(200), let point = candidate.point,
-                    let title = candidate.name, sameBuilding(name, title)
-                else { continue }
-                return Match(title: name, location: point, isPreset: true)
-            }
-        }
         try Task.checkCancellation()
         let nearest = try await lookup(.init(center: center, keyword: nil, radius: 200, limit: 1))
         guard nearest.status == "1", let first = nearest.pois?.first, first.within(200),
             let name = first.name?.trimmed, !name.isEmpty
         else { return nil }
-        return Match(title: name, location: center, isPreset: false)
+        return Match(title: name, location: center)
     }
 
     static func merchant(device: Point, category: Category, product: String, lookup: Lookup) async throws -> Match?
@@ -206,6 +155,6 @@ enum PlaceMatcher {
         else { return nil }
         let address = first.address?.trimmed ?? ""
         let title = ["", "[]", "null"].contains(address) ? name : name + " " + address
-        return Match(title: title, location: center, isPreset: false)
+        return Match(title: title, location: center)
     }
 }

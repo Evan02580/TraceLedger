@@ -72,6 +72,7 @@ struct Place: Equatable, Codable {
     var matchedPreset: Bool = false
     var candidate: Bool = false
     var reusedName: Bool = false
+    var residentID: UUID?
 
     var displayName: String { name.trimmed.isEmpty ? (device == nil ? "未添加地点" : "已记录坐标") : name.trimmed }
 }
@@ -216,6 +217,7 @@ final class Visit {
     var matchedPreset: Bool
     var candidate: Bool
     var reusedName: Bool = false
+    var residentID: UUID?
     @Relationship(inverse: \Bill.visit) var bill: Bill?
 
     init(_ place: Place, source: Source) {
@@ -231,12 +233,20 @@ final class Visit {
         matchedPreset = place.matchedPreset
         candidate = place.candidate
         reusedName = place.reusedName
+        residentID = place.residentID
+    }
+
+    var recordingSummary: String {
+        let source = origin + "记录"
+        if reusedName { return source + " · 沿用名称" }
+        guard matchedPreset else { return source }
+        return source + (residentID == nil ? " · 预设地点" : " · 常驻点")
     }
 
     var place: Place {
         var value = Place(
             name: title, observedAt: observedAt, accuracy: accuracy, matchedPreset: matchedPreset,
-            candidate: candidate, reusedName: reusedName)
+            candidate: candidate, reusedName: reusedName, residentID: residentID)
         if let longitude, let latitude { value.device = Point(lng: longitude, lat: latitude) }
         if let amapLongitude, let amapLatitude { value.amap = Point(lng: amapLongitude, lat: amapLatitude) }
         return value
@@ -347,6 +357,7 @@ enum Ledger {
                     calendar.isDate(first.observedAt, inSameDayAs: place.observedAt),
                     calendar.isDate(middle.observedAt, inSameDayAs: place.observedAt),
                     !first.candidate, !middle.candidate,
+                    first.residentID == middle.residentID, middle.residentID == place.residentID,
                     PlaceMatcher.nearby(first.device, middle.device),
                     PlaceMatcher.nearby(first.device, place.device),
                     PlaceMatcher.nearby(middle.device, place.device)

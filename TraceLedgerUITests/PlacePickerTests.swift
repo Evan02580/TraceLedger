@@ -32,7 +32,7 @@ final class PlacePickerTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(add.frame.height, 44)
         XCTAssertGreaterThan(add.frame.midX, app.frame.midX)
         XCTAssertLessThan(add.frame.midY, app.staticTexts["位置记录"].firstMatch.frame.minY)
-        XCTAssertFalse(app.buttons["优先地点"].exists)
+        XCTAssertFalse(app.buttons["常驻点配置"].exists)
         screenshot("足迹首页")
         add.tap()
         waitForPicker()
@@ -107,6 +107,142 @@ final class PlacePickerTests: XCTestCase {
         screenshot("长位置")
         saved.tap()
         XCTAssertTrue(app.navigationBars["位置详情"].waitForExistence(timeout: 5))
+    }
+
+    func testResidentPlaceEditorAndList() {
+        app.launchArguments.append("-settings")
+        app.launch()
+        tap("常驻点配置")
+        tap("添加常驻点")
+        let coordinate = app.staticTexts["pickedCoordinate"].firstMatch
+        let save = app.buttons["confirmPlace"].firstMatch
+        XCTAssertTrue(coordinate.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.datePickers.firstMatch.exists)
+        XCTAssertFalse(save.isEnabled)
+
+        let search = app.textFields["searchPlace"].firstMatch
+        search.tap()
+        search.typeText("117.159200,39.142000")
+        let point = app.buttons.matching(NSPredicate(format: "label CONTAINS '使用此坐标'")).firstMatch
+        XCTAssertTrue(point.waitForExistence(timeout: 5))
+        point.tap()
+        XCTAssertTrue(coordinate.waitForExistence(timeout: 5))
+        XCTAssertTrue(coordinate.label.contains("117.159200"))
+        let name = app.textFields["pickedPlaceName"].firstMatch
+        name.tap()
+        name.typeText("Garden")
+        tap("收起键盘")
+
+        let old = coordinate.label
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.47, dy: 0.42))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 90, dy: 60)))
+        XCTAssertNotEqual(coordinate.label, old)
+        XCTAssertEqual(name.value as? String, "Garden")
+        let radius = app.staticTexts["residentRadiusValue"].firstMatch
+        XCTAssertTrue(radius.label.contains("100"))
+        let initial = radius.label
+        app.sliders["residentRadius"].firstMatch.adjust(toNormalizedSliderPosition: 0.6)
+        let changed = radius.label
+        XCTAssertNotEqual(changed, initial)
+        let center = coordinate.label
+        screenshot("常驻点范围")
+        tap("confirmPlace")
+
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Garden'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(row.frame.height, 72)
+        row.tap()
+        XCTAssertTrue(app.navigationBars["编辑常驻点"].waitForExistence(timeout: 5))
+        XCTAssertEqual(coordinate.label, center)
+        XCTAssertEqual(radius.label, changed)
+        XCTAssertEqual(name.value as? String, "Garden")
+        name.tap()
+        name.typeText(" East")
+        tap("收起键盘")
+        tap("confirmPlace")
+        let edited = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Garden East'")).firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 5))
+        edited.swipeLeft()
+        tap("删除")
+        tap("删除常驻点")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        tap("足迹")
+        XCTAssertTrue(app.staticTexts["7 条记录"].waitForExistence(timeout: 5))
+    }
+
+    func testResidentRadiusLimitsAndCancelInLandscape() {
+        app.launchArguments.append("-automatic")
+        app.launch()
+        tap("添加常驻点")
+        let coordinate = app.staticTexts["pickedCoordinate"].firstMatch
+        XCTAssertTrue(coordinate.waitForExistence(timeout: 5))
+        let center = coordinate.label
+        let radius = app.staticTexts["residentRadiusValue"].firstMatch
+        let slider = app.sliders["residentRadius"].firstMatch
+        // The simulated percentage adjustment can stop short of the last tick.
+        // Drag the thumb past both ends to exercise the real limits.
+        let left = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        let right = slider.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+        let travel = slider.frame.width - 40
+        let start = left.withOffset(CGVector(dx: 20 + travel * 90 / 490, dy: 0))
+        start.press(
+            forDuration: 0.2, thenDragTo: left.withOffset(CGVector(dx: -50, dy: 0)),
+            withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertEqual(radius.label, "半径 10 米")
+        left.withOffset(CGVector(dx: 20, dy: 0)).press(
+            forDuration: 0.2, thenDragTo: right.withOffset(CGVector(dx: 50, dy: 0)),
+            withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertEqual(radius.label, "半径 500 米")
+        XCTAssertEqual(coordinate.label, center)
+        screenshot("最大常驻点半径")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(slider.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(coordinate.label, center)
+        XCTAssertTrue(app.textFields["searchPlace"].firstMatch.isHittable)
+        XCTAssertTrue(app.textFields["pickedPlaceName"].firstMatch.isHittable)
+        screenshot("横屏常驻点")
+        tap("取消")
+        XCTAssertTrue(app.staticTexts["标记常去的地方"].waitForExistence(timeout: 5))
+    }
+
+    func testResidentOrderBreaksDistanceTie() {
+        app.launchArguments.append("-automatic")
+        app.launch()
+        let name = app.textFields["pickedPlaceName"].firstMatch
+        func row(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        for title in ["Park", "Lake"] {
+            tap("添加常驻点")
+            XCTAssertTrue(app.staticTexts["pickedCoordinate"].waitForExistence(timeout: 5))
+            name.tap()
+            name.typeText(title)
+            tap("收起键盘")
+            tap("confirmPlace")
+            XCTAssertTrue(row(title).waitForExistence(timeout: 5))
+        }
+        XCTAssertLessThan(row("Park").frame.midY, row("Lake").frame.midY)
+        tap("排序")
+        XCTAssertTrue(app.buttons["完成"].waitForExistence(timeout: 4))
+        screenshot("常驻点排序")
+        // Native list headers can also be exposed as cells. Anchor each drag to its named row.
+        func handle(_ title: String) -> XCUICoordinate {
+            let cell = app.cells.containing(NSPredicate(format: "label BEGINSWITH %@", title))
+                .firstMatch
+            return cell.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                .withOffset(CGVector(dx: -32, dy: 0))
+        }
+        handle("Lake").press(
+            forDuration: 0.4, thenDragTo: handle("Park").withOffset(CGVector(dx: 0, dy: -10)),
+            withVelocity: .slow, thenHoldForDuration: 0.4)
+        tap("完成")
+        XCTAssertLessThan(row("Lake").frame.midY, row("Park").frame.midY)
+        screenshot("常驻点列表")
+        tap("足迹")
+        tap("mark")
+        waitForPicker()
+        XCTAssertEqual(name.value as? String, "Lake")
     }
 
     func testChooseCoordinatesOnManualBillAndSave() {

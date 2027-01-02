@@ -2,6 +2,7 @@ import CoreLocation
 import Foundation
 import Observation
 import SwiftData
+import SwiftUI
 
 extension Place {
     // Only accept device coordinates here. MarkPlaceIntent decodes its map
@@ -41,7 +42,9 @@ final class Locations: NSObject, CLLocationManagerDelegate {
     let demo: Bool
     private(set) var status: CLAuthorizationStatus = .notDetermined
     private(set) var mapDatum: MapDatum
-    var preferred: String { didSet { storage?.set(preferred, forKey: "presets") } }
+    private var residents: ResidentConfiguration { didSet { residents.store(in: storage) } }
+    var residentPlaces: [ResidentPlace] { residents.places }
+    var pendingNames: [String] { residents.pendingNames }
     var attach: Bool { didSet { storage?.set(attach, forKey: "attach") } }
 
     init(context: ModelContext, demo: Bool, storage: UserDefaults?) {
@@ -49,12 +52,53 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         self.demo = demo
         self.storage = storage
         mapDatum = MapDatum(rawValue: storage?.string(forKey: "mapDatum") ?? "") ?? .wgs84
-        preferred = storage?.string(forKey: "presets") ?? ""
+        residents = ResidentConfiguration(storage: storage)
         attach = storage?.bool(forKey: "attach") ?? false
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         status = manager.authorizationStatus
+    }
+
+    func saveResident(_ place: ResidentPlace, replacing pendingName: String? = nil) {
+        residents.save(place, replacing: pendingName)
+    }
+
+    func removeResident(id: UUID) {
+        residents.places.removeAll { $0.id == id }
+    }
+
+    func moveResidents(from offsets: IndexSet, to destination: Int) {
+        residents.places.move(fromOffsets: offsets, toOffset: destination)
+    }
+
+    func removePending(_ name: String) {
+        residents.pendingNames.removeAll { $0 == name }
+    }
+
+    func residentPlace(at point: Point) -> ResidentPlace? {
+        ResidentPlace.nearest(to: point, among: residentPlaces)
+    }
+
+    // Comparing the saved area identity also handles two overlapping circles with the same name,
+    // and prevents a deleted place from leaking into the next nearby fix.
+    func localMatch(for sample: Place) throws -> Place? {
+        guard let point = sample.device, point.valid else { return nil }
+        let previous = try Ledger.previousIndependent(at: sample.observedAt, in: context)
+        let resident = residentPlace(at: point)
+        var place = sample
+        place.residentID = resident?.id
+        if let reuse = PlaceMatcher.reusingName(from: previous, for: place),
+            resident == nil || reuse.name == resident?.name
+        {
+            return reuse
+        }
+        guard let resident else { return nil }
+        place.name = resident.name
+        place.matchedPreset = true
+        place.reusedName = false
+        place.amap = point.forAMap
+        return place
     }
 
     var authorized: Bool { status == .authorizedWhenInUse || status == .authorizedAlways }
@@ -153,10 +197,8 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         var place = try await resolve(fix, bill: nil, using: lookup, shortcutTime: time, fallbackName: name)
         try Task.checkCancellation()
         // A second automation or a manual edit may have finished during the POI request.
-        if !place.reusedName, let previous = try Ledger.previousIndependent(at: time, in: context),
-            let reused = PlaceMatcher.reusingName(from: previous, for: place)
-        {
-            place = reused
+        if !place.reusedName, !place.matchedPreset, let local = try localMatch(for: place) {
+            place = local
         }
         return try Ledger.addVisit(place, source: .shortcut, in: context)
     }
@@ -165,21 +207,17 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         _ fix: CLLocation, bill: Draft?, using injected: PlaceMatcher.Lookup? = nil,
         shortcutTime: Date? = nil, fallbackName: String? = nil
     ) async throws -> Place {
-        var place = Place(fix: fix, at: shortcutTime ?? fix.timestamp, name: fallbackName?.trimmed ?? "")
+        let sample = Place(fix: fix, at: shortcutTime ?? fix.timestamp, name: fallbackName?.trimmed ?? "")
+        return try await resolve(sample, bill: bill, using: injected, allowFallback: shortcutTime != nil)
+    }
+
+    // An unnamed pin is resolved only on confirmation. Never send intermediate map gestures to AMap.
+    func resolve(
+        _ sample: Place, bill: Draft? = nil, using injected: PlaceMatcher.Lookup? = nil, allowFallback: Bool = true
+    ) async throws -> Place {
+        var place = sample
         guard let point = place.device, point.valid else { throw LedgerError.timedOut }
-        if bill == nil {
-            let previous = try Ledger.previousIndependent(at: place.observedAt, in: context)
-            if let reused = PlaceMatcher.reusingName(from: previous, for: place) { return reused }
-            if !place.name.isEmpty,
-                let preset = PlaceMatcher.presets(preferred).first(where: {
-                    PlaceMatcher.sameBuilding($0, place.name)
-                })
-            {
-                // An offline shortcut still carries the system place name.
-                place.name = preset
-                place.matchedPreset = true
-            }
-        }
+        if bill == nil, let local = try localMatch(for: place) { return local }
         if demo {
             place.name = bill == nil ? "五大道文化旅游区" : "成都道店"
             place.accuracy = 20
@@ -195,32 +233,28 @@ final class Locations: NSObject, CLLocationManagerDelegate {
             match = try await PlaceMatcher.merchant(
                 device: point, category: bill.category, product: bill.product, lookup: lookup)
             try Task.checkCancellation()
-        } else if shortcutTime != nil {
-            match = await shortcutMatch(point, lookup: lookup)
+        } else if allowFallback {
+            match = await optionalMatch(point, lookup: lookup)
             try Task.checkCancellation()
         } else {
-            match = try await PlaceMatcher.independent(device: point, preferred: preferred, lookup: lookup)
+            match = try await PlaceMatcher.independent(device: point, lookup: lookup)
         }
         guard let match else {
             if bill != nil { throw LedgerError.model("500 米内未匹配到商户，未自动添加地点。") }
-            if shortcutTime != nil { return place }
+            if allowFallback { return place }
             throw LedgerError.model("200 米内没有匹配到有效地点，本次未记录。")
         }
-        // The POI supplies a label only. Even a valid preset can be 200 m from
-        // the actual fix. Both exported coordinates must describe that same fix.
-        place.amap = point.forAMap
-        if place.matchedPreset && !match.isPreset { return place }
+        // Match.location is the projected fix, never the POI's coordinates.
+        place.amap = match.location
         place.name = match.title
-        place.matchedPreset = match.isPreset
         place.candidate = bill != nil
         return place
     }
 
     // Save the coordinate and system place name even if an optional map lookup times out or is offline.
-    private func shortcutMatch(_ point: Point, lookup: @escaping PlaceMatcher.Lookup) async -> Match? {
-        let names = preferred
+    private func optionalMatch(_ point: Point, lookup: @escaping PlaceMatcher.Lookup) async -> Match? {
         return await withTaskGroup(of: Match?.self) { group in
-            group.addTask { try? await PlaceMatcher.independent(device: point, preferred: names, lookup: lookup) }
+            group.addTask { try? await PlaceMatcher.independent(device: point, lookup: lookup) }
             group.addTask {
                 try? await Task.sleep(for: .seconds(8))
                 return nil

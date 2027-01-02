@@ -295,10 +295,7 @@ private struct VisitRow: View {
     var body: some View {
         let time = visit.observedAt.label("HH:mm")
         let title = visit.place.displayName
-        let detail =
-            visit.bill?.product
-            ?? (visit.origin + "记录"
-                + (visit.reusedName ? " · 沿用名称" : visit.matchedPreset ? " · 预设地点" : ""))
+        let detail = visit.bill?.product ?? visit.recordingSummary
         let text = (number.map { "标记 \($0)，" } ?? "") + time + "，" + title + "，" + detail
         Button {
             state.open(.visit(visit.id))
@@ -339,34 +336,6 @@ private struct VisitRow: View {
         }.frame(width: 42, alignment: .leading)
             .contentShape(Rectangle()).onTapGesture { state.open(.visit(visit.id)) }
             .accessibilityHidden(true)
-    }
-}
-
-struct Sampling: View {
-    @Environment(\.ledgerPalette) private var palette
-    @Environment(Locations.self) private var locations
-    @Environment(\.dismiss) var dismiss
-    var body: some View {
-        @Bindable var locations = locations
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("按优先顺序填写，用顿号或换行分隔。")
-                        .font(.subheadline).foregroundStyle(Ink.sub)
-                    TextField("示例公寓 9 号楼、示例园区 C 区", text: $locations.preferred, axis: .vertical)
-                        .lineLimit(3...12).font(.body).padding(12)
-                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
-                        .accessibilityLabel("预设地点")
-                    Message(text: "配置高德后，先在 200 米内按顺序匹配这些地点，再查找最近地点。")
-                }.panel().screenMargins()
-            }.scrollDismissesKeyboard(.interactively)
-                .sheetStyle().navigationTitle("优先匹配的地点")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { dismiss() }
-                    }
-                }
-        }
     }
 }
 

@@ -20,7 +20,8 @@ enum SectionTab: String, CaseIterable {
 }
 
 enum SettingsPage: String, CaseIterable {
-    case services = "服务配置"
+    case services = "外部服务配置"
+    case residents = "常驻点配置"
     case appearance = "外观"
     case shortcuts = "快捷指令配置"
     case records = "数据与记录"
@@ -28,6 +29,7 @@ enum SettingsPage: String, CaseIterable {
     var symbol: String {
         switch self {
         case .services: "slider.horizontal.3"
+        case .residents: "mappin.and.ellipse"
         case .appearance: "paintpalette"
         case .shortcuts: "square.stack.3d.up"
         case .records: "tray.full"
@@ -52,7 +54,8 @@ enum Screen {
     case edit(Bill)
     case review(PendingReceipt)
     case calendar, search, recap
-    case sampling, recordPlace
+    case recordPlace
+    case resident(ResidentPlace?, pending: String? = nil)
     case visit(UUID)
     case prompts, export, cover, transfer, cleanup
     case category(Category, [Bill])
@@ -156,8 +159,8 @@ final class AppState {
                     settingsPage = .shortcuts
                 }
                 if flags.contains("-automatic") {
-                    tab = .places
-                    open(.sampling)
+                    tab = .settings
+                    settingsPage = .residents
                 }
                 if flags.contains("-manual") { open(.manual) }
                 if flags.contains("-cover") { open(.cover) }
@@ -314,6 +317,7 @@ final class AppState {
             visit.title = name
             visit.candidate = false
             visit.reusedName = false
+            visit.matchedPreset = false
         }
         visit.observedAt = observedAt
         try Ledger.commit(context)
@@ -325,9 +329,11 @@ final class AppState {
     func saveManualVisit(_ point: Place) throws {
         guard let context = container?.mainContext else { throw LedgerError.storage }
         var place = point
-        if point.name.trimmed.isEmpty {
-            let previous = try Ledger.previousIndependent(at: point.observedAt, in: context)
-            place = PlaceMatcher.reusingName(from: previous, for: point) ?? point
+        if point.name.trimmed.isEmpty || point.matchedPreset || point.reusedName {
+            place = try locations?.localMatch(for: point) ?? point
+        } else if let device = point.device {
+            // Keep an explicit name or a search result, but respect area boundaries when merging stays.
+            place.residentID = locations?.residentPlace(at: device)?.id
         }
         try Ledger.addVisit(place, source: .manual, in: context)
         day = point.observedAt

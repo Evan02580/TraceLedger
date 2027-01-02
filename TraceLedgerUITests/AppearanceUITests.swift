@@ -31,14 +31,14 @@ final class AppearanceUITests: XCTestCase {
         let app = launchSettings()
         let sections: [(String, [XCUIElement])] = [
             (
-                "服务配置",
+                "外部服务配置",
                 [
                     app.secureTextFields["DeepSeek 密钥"].firstMatch,
                     app.buttons["自定义提示词"].firstMatch,
                     app.secureTextFields["高德地图 密钥"].firstMatch,
-                    app.buttons["优先匹配的地点"].firstMatch,
                 ]
             ),
+            ("常驻点配置", [app.buttons["添加常驻点"].firstMatch]),
             (
                 "外观",
                 [
@@ -80,7 +80,7 @@ final class AppearanceUITests: XCTestCase {
             for row in rows { XCTAssertFalse(row.exists) }
         }
         XCTAssertGreaterThan(version.frame.minY, previousY)
-        let rowSpacing = app.buttons["外观"].frame.midY - app.buttons["服务配置"].frame.midY
+        let rowSpacing = app.buttons["常驻点配置"].frame.midY - app.buttons["外部服务配置"].frame.midY
         attachScreen("设置首页")
 
         for (title, rows) in sections {
@@ -121,7 +121,7 @@ final class AppearanceUITests: XCTestCase {
         app.buttons["设置"].firstMatch.tap()
         XCTAssertTrue(root.waitForExistence(timeout: 4))
         XCTAssertFalse(detail.exists)
-        XCTAssertTrue(app.buttons["服务配置"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["外部服务配置"].firstMatch.isHittable)
     }
 
     func testThemeSelectionSurvivesAppearanceAndTabChanges() {
@@ -221,7 +221,7 @@ final class AppearanceUITests: XCTestCase {
     }
 
     func testServiceKeyLinksAndCopyFeedback() {
-        let app = launchSettings("服务配置")
+        let app = launchSettings("外部服务配置")
         for (name, keyType, url) in [
             ("DeepSeek", "API Key", "https://platform.deepseek.com/api_keys"),
             ("高德地图", "Web 服务 Key", "https://console.amap.com/dev/key/app"),
@@ -238,12 +238,12 @@ final class AppearanceUITests: XCTestCase {
             if !copy.isHittable { app.swipeUp() }
             copy.tap()
             XCTAssertTrue(app.staticTexts["已复制 \(name) 密钥申请网址"].firstMatch.waitForExistence(timeout: 3))
-            XCTAssertTrue(app.navigationBars["服务配置"].exists)
+            XCTAssertTrue(app.navigationBars["外部服务配置"].exists)
         }
     }
 
     func testServiceHelpAndSecureFields() {
-        let app = launchSettings("服务配置")
+        let app = launchSettings("外部服务配置")
         let entries = [("DeepSeek", "deepseek-flash"), ("高德地图", "Web 服务密钥")]
         for (title, detail) in entries {
             let key = app.secureTextFields[title + " 密钥"].firstMatch
@@ -260,7 +260,8 @@ final class AppearanceUITests: XCTestCase {
         let prompt = app.buttons["自定义提示词"].firstMatch
         XCTAssertLessThan(app.secureTextFields["DeepSeek 密钥"].frame.maxY, prompt.frame.midY)
         XCTAssertLessThan(prompt.frame.midY, app.secureTextFields["高德地图 密钥"].frame.minY)
-        XCTAssertLessThan(app.secureTextFields["高德地图 密钥"].frame.maxY, app.buttons["优先匹配的地点"].frame.midY)
+        XCTAssertFalse(app.buttons["常驻点配置"].exists)
+        XCTAssertFalse(app.buttons["优先匹配的地点"].exists)
         for (title, detail) in entries {
             let explanation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", detail)).firstMatch
             app.buttons[title + " 说明"].firstMatch.tap()

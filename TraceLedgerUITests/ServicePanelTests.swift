@@ -12,7 +12,7 @@ final class ServicePanelTests: XCTestCase {
         let settings = app.buttons["设置"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 6))
         settings.tap()
-        app.buttons["服务配置"].firstMatch.tap()
+        app.buttons["外部服务配置"].firstMatch.tap()
         let fields = app.secureTextFields
         XCTAssertTrue(fields["DeepSeek 密钥"].waitForExistence(timeout: 5))
         try XCTSkipUnless(app.staticTexts.matching(identifier: "未启用").count == 2)
@@ -36,8 +36,8 @@ final class ServicePanelTests: XCTestCase {
             let settings = app.buttons["设置"].firstMatch
             XCTAssertTrue(settings.waitForExistence(timeout: 6))
             settings.tap()
-            app.buttons["服务配置"].firstMatch.tap()
-            XCTAssertTrue(app.navigationBars["服务配置"].waitForExistence(timeout: 5))
+            app.buttons["外部服务配置"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["外部服务配置"].waitForExistence(timeout: 5))
         }
         openServices()
         let names = ["DeepSeek", "高德地图"]

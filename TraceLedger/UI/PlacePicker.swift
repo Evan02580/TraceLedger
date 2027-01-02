@@ -19,8 +19,8 @@ struct VisitTimePicker: View {
     }
 }
 
-/// Keep the draft current on every pan sample. Only the coordinate line needs
-/// those updates while the name and the confirmation button stay unchanged.
+/// Keep the draft current on every pan sample without invalidating the name
+/// and confirmation controls as the coordinates and radius overlay move.
 @MainActor @Observable
 private final class PickedPlace {
     var value: Place? {
@@ -64,6 +64,7 @@ struct PlacePicker: View {
     @Environment(Locations.self) private var locations
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var focus: Field?
     @State private var picked: PickedPlace
     private var selection: Place? {
@@ -82,17 +83,44 @@ struct PlacePicker: View {
     @State private var locationTask: Task<Void, Never>?
     @State private var started = false
     @State private var submitted = false
+    @State private var preserveName = false
+    @State private var radius = ResidentPlace.defaultRadius
+    @State private var visibleMeters = 0.0
 
     private enum Field { case search, name }
-    private let independent: Bool
-    private let onConfirm: (Place) throws -> Void
+    private enum Destination {
+        case place(independent: Bool, (Place) throws -> Void)
+        case resident(id: UUID?, (ResidentPlace) -> Void)
+    }
+    private let destination: Destination
+    private var independent: Bool {
+        if case .place(let independent, _) = destination { return independent }
+        return false
+    }
+    private var isResident: Bool {
+        if case .resident = destination { return true }
+        return false
+    }
+    private var title: String {
+        switch destination {
+        case .place: "选择位置"
+        case .resident(let id, _): id == nil ? "添加常驻点" : "编辑常驻点"
+        }
+    }
 
     init(initial: Place?, independent: Bool = true, onConfirm: @escaping (Place) throws -> Void) {
-        self.independent = independent
-        self.onConfirm = onConfirm
+        destination = .place(independent: independent, onConfirm)
         var place = initial
         if place?.device == nil, let projected = place?.amap { place?.device = projected.fromAMap }
         _picked = State(initialValue: PickedPlace(place))
+    }
+
+    init(resident: ResidentPlace?, suggestedName: String = "", onSave: @escaping (ResidentPlace) -> Void) {
+        destination = .resident(id: resident?.id, onSave)
+        let name = resident?.name ?? suggestedName
+        _picked = State(initialValue: PickedPlace(Place(name: name, observedAt: .now, device: resident?.center)))
+        _radius = State(initialValue: resident?.radius ?? ResidentPlace.defaultRadius)
+        _preserveName = State(initialValue: !name.trimmed.isEmpty)
     }
 
     var body: some View {
@@ -111,16 +139,27 @@ struct PlacePicker: View {
                     if focus != .search && query.trimmed.isEmpty {
                         if compact {
                             ScrollView { controls }.frame(width: min(362, frame.size.width * 0.53))
+                        } else if isResident && typeSize.isAccessibilitySize {
+                            ScrollView { controls }.frame(maxHeight: frame.size.height * 0.55)
                         } else {
                             controls
                         }
                     }
                 }
             }
-            .sheetStyle().navigationTitle("选择位置")
+            .disabled(submitted)
+            .sheetStyle().navigationTitle(title)
+            .interactiveDismissDisabled(submitted)
+            .task(id: submitted) {
+                if submitted { await confirm() }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") {
+                        submitted = false
+                        locationTask?.cancel()
+                        dismiss()
+                    }
                 }
                 if focus != nil {
                     ToolbarItem(placement: .confirmationAction) {
@@ -159,10 +198,11 @@ struct PlacePicker: View {
         }
     }
 
-    private func region(_ point: Point, meters: Double = 700) -> MKCoordinateRegion {
-        MKCoordinateRegion(
+    private func region(_ point: Point, meters: Double? = nil) -> MKCoordinateRegion {
+        let span = meters ?? (isResident ? max(80, radius * 3) : 700)
+        return MKCoordinateRegion(
             center: locations.mapDatum.coordinate(for: point),
-            latitudinalMeters: meters, longitudinalMeters: meters)
+            latitudinalMeters: span, longitudinalMeters: span)
     }
 
     private func finishCalibration(_ fix: CLLocation) {
@@ -176,6 +216,16 @@ struct PlacePicker: View {
     private var map: some View {
         MapReader { proxy in
             Map(position: $camera, interactionModes: focus == nil ? [.pan, .zoom] : []) {
+                if isResident, let point = selection?.device {
+                    // In landscape MapKit can extend beyond the safe area of a SwiftUI overlay.
+                    // Anchor the pin to the same map coordinate as the circle in every orientation.
+                    let center = locations.mapDatum.coordinate(for: point)
+                    MapCircle(center: center, radius: radius)
+                        .foregroundStyle(palette.accent.opacity(0.16))
+                        .stroke(palette.accent, lineWidth: 2)
+                    Annotation("", coordinate: center, anchor: .center) { centerPin }
+                        .annotationTitles(.hidden)
+                }
                 if let fix = calibrationFix {
                     UserAnnotation { user in
                         Circle().fill(.blue).frame(width: 10, height: 10)
@@ -196,25 +246,20 @@ struct PlacePicker: View {
                 movePin(to: update.camera.centerCoordinate, recenter: false)
             }
             .onMapCameraChange(frequency: .onEnd) { update in
+                if isResident {
+                    let meters = MKMetersPerMapPointAtLatitude(update.camera.centerCoordinate.latitude)
+                    visibleMeters = min(update.rect.width, update.rect.height) * meters
+                }
                 guard focus == nil, camera.positionedByUser else { return }
                 movePin(to: update.camera.centerCoordinate, recenter: false)
+                suggestLocalName()
             }
             .onTapGesture(coordinateSpace: .local) { tap in
                 guard let coordinate = proxy.convert(tap, from: .local) else { return }
                 movePin(to: coordinate, recenter: true)
             }
             .overlay {
-                // The dot, not the middle of the raised badge, marks the exact camera centre.
-                Circle().fill(palette.button).frame(width: 10, height: 10)
-                    .overlay(Circle().stroke(.white, lineWidth: 2))
-                    .overlay {
-                        Image(systemName: "mappin.circle.fill")
-                            .font(.system(size: 36, weight: .medium))
-                            .symbolRenderingMode(.palette).foregroundStyle(palette.buttonLabel, palette.button)
-                            .background(.white, in: Circle()).offset(y: -25)
-                    }
-                    .shadow(color: .black.opacity(0.2), radius: 3, y: 2)
-                    .allowsHitTesting(false).accessibilityHidden(true)
+                if !isResident || !picked.valid { centerPin }
             }
             .overlay(alignment: .bottomTrailing) {
                 IconButton("回到当前位置", "location.fill", backed: true) { locate() }
@@ -224,6 +269,19 @@ struct PlacePicker: View {
         }
     }
 
+    private var centerPin: some View {
+        Circle().fill(palette.button).frame(width: 10, height: 10)
+            .overlay(Circle().stroke(.white, lineWidth: 2))
+            .overlay {
+                Image(systemName: "mappin.circle.fill")
+                    .font(.system(size: 36, weight: .medium))
+                    .symbolRenderingMode(.palette).foregroundStyle(palette.buttonLabel, palette.button)
+                    .background(.white, in: Circle()).offset(y: -25)
+            }
+            .shadow(color: .black.opacity(0.2), radius: 3, y: 2)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
     private var controls: some View {
         VStack(alignment: .leading, spacing: 7) {
             if let locationError, focus == nil {
@@ -231,7 +289,7 @@ struct PlacePicker: View {
             }
             HStack(spacing: 10) {
                 Image(systemName: "mappin.and.ellipse").foregroundStyle(palette.accent).accessibilityHidden(true)
-                TextField("地点名称（选填）", text: Binding(get: { picked.name }, set: editName))
+                TextField(isResident ? "地点名称（必填）" : "地点名称（选填）", text: Binding(get: { picked.name }, set: editName))
                     .font(.body).foregroundStyle(Ink.main).focused($focus, equals: .name)
                     .accessibilityLabel("地点名称").accessibilityIdentifier("pickedPlaceName")
                     .submitLabel(.done).onSubmit { focus = nil }.frame(minHeight: 44)
@@ -239,30 +297,106 @@ struct PlacePicker: View {
             }.padding(.horizontal, 12).background(palette.panel, in: RoundedRectangle(cornerRadius: 12))
             if focus == nil {
                 PickedCoordinate(picked: picked, locating: locating)
-                if independent {
+                if isResident {
+                    radiusControls
+                } else if independent {
                     VisitTimePicker(time: Binding(get: { visitTime }, set: changeVisitTime))
                 }
             }
             Button {
-                guard var place = selection, place.device?.valid == true, !locating, !submitted else { return }
                 submitted = true
-                locationTask?.cancel()
-                place.name = place.name.trimmed
-                place.candidate = false
-                if independent { place.observedAt = visitTime }
-                do {
-                    try onConfirm(place)
-                    dismiss()
-                } catch {
-                    submitted = false
-                    locationError = error.localizedDescription
-                }
             } label: {
-                ActionLabel(text: "确认位置", symbol: "checkmark")
-            }.buttonStyle(Press()).disabled(!picked.valid || locating || submitted)
+                ActionLabel(text: isResident ? "保存常驻点" : "确认位置", symbol: "checkmark", loading: submitted)
+            }.buttonStyle(Press()).disabled(!canConfirm)
                 .accessibilityIdentifier("confirmPlace").padding(.top, 4)
         }.font(.footnote).foregroundStyle(Ink.sub)
             .padding(.horizontal, 18).padding(.vertical, 12)
+    }
+
+    private var radiusControls: some View {
+        let value = "\(Int(radius)) 米"
+        let label = Text("半径 " + value).font(.subheadline.weight(.medium)).monospacedDigit()
+            .foregroundStyle(Ink.main).accessibilityIdentifier("residentRadiusValue")
+        let slider = Slider(value: $radius, in: ResidentPlace.radiusRange, step: 10, onEditingChanged: fitRadius)
+            .accessibilityLabel("常驻点半径").accessibilityValue(value).accessibilityIdentifier("residentRadius")
+            .frame(minWidth: 100, minHeight: 44)
+        let stepper = Stepper(
+            "微调半径", value: $radius, in: ResidentPlace.radiusRange, step: 10,
+            onEditingChanged: fitRadius
+        )
+        .labelsHidden().accessibilityValue(value).accessibilityIdentifier("residentRadiusStep")
+        .fixedSize().frame(minHeight: 44)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                // Reserve the width of the largest value so the slider stays still while dragging.
+                Text("半径 500 米").font(.subheadline.weight(.medium)).monospacedDigit()
+                    .fixedSize().hidden().overlay(alignment: .leading) { label }
+                slider
+                stepper
+            }
+            VStack(spacing: 4) {
+                HStack(spacing: 8) {
+                    label
+                    Spacer(minLength: 0)
+                    stepper
+                }
+                slider
+            }
+        }
+    }
+
+    private func fitRadius(_ editing: Bool) {
+        // Show the circle growing at the current scale. Only reframe after the
+        // gesture if the boundary would be clipped or hard to see.
+        guard !editing, let point = selection?.device,
+            radius > visibleMeters * 0.44 || radius < visibleMeters * 0.12
+        else { return }
+        camera = .region(region(point))
+    }
+
+    private var canConfirm: Bool {
+        picked.valid && !locating && !submitted && (!isResident || !picked.name.trimmed.isEmpty)
+    }
+
+    private func confirm() async {
+        guard var place = selection, let point = place.device else {
+            submitted = false
+            return
+        }
+        place.name = place.name.trimmed
+        do {
+            switch destination {
+            case .place(let independent, let onConfirm):
+                place.candidate = false
+                if independent {
+                    place.observedAt = visitTime
+                    if place.name.isEmpty {
+                        if automaticFix != nil {
+                            // Reuse a pending GPS suggestion instead of starting a second request.
+                            await locationTask?.value
+                            place = selection ?? place
+                        } else {
+                            place = try await locations.resolve(place)
+                        }
+                    }
+                }
+                guard submitted, !Task.isCancelled else { return }
+                // A shortcut may have finished while this sheet was displaying a POI suggestion.
+                if independent, automaticFix != nil, !place.matchedPreset, !place.reusedName,
+                    let local = try locations.localMatch(for: place)
+                {
+                    place = local
+                }
+                try onConfirm(place)
+            case .resident(let id, let onSave):
+                onSave(ResidentPlace(id: id ?? UUID(), name: place.name, center: point, radius: radius))
+            }
+            dismiss()
+        } catch {
+            guard submitted, !Task.isCancelled else { return }
+            submitted = false
+            locationError = error.localizedDescription
+        }
     }
 
     private var selectionTime: Date { independent ? visitTime : .now }
@@ -279,7 +413,10 @@ struct PlacePicker: View {
             selection?.matchedPreset = false
             selection?.amap = nil
         }
-        guard let fix = automaticFix else { return }
+        guard let fix = automaticFix else {
+            suggestLocalName()
+            return
+        }
         locationTask?.cancel()
         locationTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
@@ -293,6 +430,15 @@ struct PlacePicker: View {
             !Task.isCancelled, automaticFix === fix, visitTime == time
         else { return }
         selection = suggestion
+    }
+
+    // Evaluate only the final tap, search result or drag endpoint. Panning
+    // should never trigger a network lookup or a full scan on each frame.
+    private func suggestLocalName() {
+        guard independent, picked.name.isEmpty, let sample = selection,
+            let match = try? locations.localMatch(for: sample)
+        else { return }
+        selection = match
     }
 
     private var searchField: some View {
@@ -325,8 +471,9 @@ struct PlacePicker: View {
                     Button {
                         focus = nil
                         query = ""
+                        let name = preserveName || (isResident && result.name.isEmpty) ? picked.name : result.name
                         setPlace(
-                            Place(name: result.name, observedAt: selectionTime, device: result.point),
+                            Place(name: name, observedAt: selectionTime, device: result.point),
                             recenter: true)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
@@ -343,6 +490,7 @@ struct PlacePicker: View {
 
     private func editName(_ value: String) {
         automaticFix = nil
+        preserveName = (isResident || independent) && !value.trimmed.isEmpty
         if selection == nil { selection = Place(name: "", observedAt: selectionTime) }
         if selection?.device != nil {
             locationTask?.cancel()
@@ -351,6 +499,7 @@ struct PlacePicker: View {
         selection?.name = value
         selection?.matchedPreset = false
         selection?.reusedName = false
+        selection?.residentID = nil
         selection?.candidate = false
         selection?.amap = nil
     }
@@ -366,7 +515,7 @@ struct PlacePicker: View {
             do {
                 let fix = try await locations.current()
                 try Task.checkCancellation()
-                let typed = selection?.device == nil ? selection?.name ?? "" : ""
+                let typed = isResident || preserveName || selection?.device == nil ? picked.name : ""
                 let place = Place(fix: fix, at: selectionTime, name: typed)
                 guard let point = place.device, point.valid else { throw LedgerError.timedOut }
                 selection = place
@@ -409,7 +558,8 @@ struct PlacePicker: View {
             }
         }
         if focus != nil { focus = nil }
-        setPlace(Place(name: "", observedAt: selectionTime, device: point), recenter: recenter)
+        let name = isResident || preserveName ? picked.name : ""
+        setPlace(Place(name: name, observedAt: selectionTime, device: point), recenter: recenter)
     }
 
     private func setPlace(_ place: Place, recenter: Bool) {
@@ -422,7 +572,10 @@ struct PlacePicker: View {
         if locating { locating = false }
         if locationError != nil { locationError = nil }
         selection = place
-        if recenter, let point = place.device { camera = .region(region(point)) }
+        if recenter, let point = place.device {
+            camera = .region(region(point))
+            suggestLocalName()
+        }
     }
 
     private func search() async {

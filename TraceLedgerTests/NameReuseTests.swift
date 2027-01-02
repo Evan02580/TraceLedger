@@ -51,6 +51,105 @@ final class NameReuseTests: XCTestCase {
         XCTAssertEqual(try Ledger.previousIndependent(at: nextDay, in: context)?.name, "新店")
     }
 
+    @MainActor
+    func testNearbyAreaChangesOverrideReuseAndKeepAllCrossings() async throws {
+        let box = try Ledger.container(memory: true)
+        let context = box.mainContext
+        let locations = Locations(context: context, demo: false, storage: nil)
+        let start = try localDate()
+        let north = ResidentPlace(name: "北楼", center: Point(lng: 117, lat: 39.0004), radius: 40)
+        let south = ResidentPlace(name: "南楼", center: Point(lng: 117, lat: 39), radius: 40)
+        locations.saveResident(north)
+        locations.saveResident(south)
+        var queries: [NearbyQuery] = []
+        let service: PlaceMatcher.Lookup = { request in
+            queries.append(request)
+            return try JSONDecoder().decode(
+                MapResponse.self, from: Data(#"{"status":"1","pois":[{"name":"路口","distance":"10"}]}"#.utf8))
+        }
+
+        // All samples are less than 100 m apart. The middle two lie in both circles.
+        let latitudes = [38.9996, 39.0001, 39.0003, 39.0001, 38.9996, 38.9995]
+        for (index, latitude) in latitudes.enumerated() {
+            let time = start.addingTimeInterval(Double(index) * 60)
+            try await locations.recordShortcut(
+                CLLocation(latitude: latitude, longitude: 117), name: "系统地名", at: time, using: service)
+        }
+        let rows = try context.fetch(FetchDescriptor<Visit>(sortBy: [SortDescriptor(\Visit.observedAt)]))
+        XCTAssertEqual(rows.map(\.title), ["路口", "南楼", "北楼", "南楼", "路口", "路口"])
+        XCTAssertEqual(rows.map(\.residentID), [nil, south.id, north.id, south.id, nil, nil])
+        XCTAssertEqual(rows.map(\.reusedName), [false, false, false, false, false, true])
+        XCTAssertEqual(rows.compactMap(\.latitude), latitudes)
+        XCTAssertEqual(queries.map(\.radius), [200, 200])
+        XCTAssertTrue(queries.allSatisfy { $0.keyword == nil })
+    }
+
+    @MainActor
+    func testEditsAndDeletionTakeEffectEvenAtTheSameCoordinate() async throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        let start = try localDate()
+        let pin = Point(lng: 117, lat: 39)
+        var area = ResidentPlace(name: "西门", center: pin, radius: 100)
+        let fix = CLLocation(latitude: pin.lat, longitude: pin.lng)
+        let first = try await locations.recordShortcut(fix, name: "路口", at: start)
+        locations.saveResident(area)
+        let second = try await locations.recordShortcut(fix, at: start.addingTimeInterval(60))
+        area.name = "西门广场"
+        locations.saveResident(area)
+        let third = try await locations.recordShortcut(fix, at: start.addingTimeInterval(120))
+        locations.removeResident(id: area.id)
+        let last = try await locations.recordShortcut(fix, name: "路口", at: start.addingTimeInterval(180))
+        XCTAssertEqual([first.title, second.title, third.title, last.title], ["路口", "西门", "西门广场", "路口"])
+        XCTAssertTrue([first, second, third, last].allSatisfy { !$0.reusedName })
+    }
+
+    @MainActor
+    func testManualPinUsesAreaUnlessTheUserNamesIt() throws {
+        let app = AppState()
+        try XCTSkipUnless(app.isolated)
+        let context = try XCTUnwrap(app.container?.mainContext)
+        let start = try localDate()
+        let pin = Point(lng: 117, lat: 39)
+        let area = ResidentPlace(name: "办公楼", center: pin, radius: ResidentPlace.defaultRadius)
+        app.locations?.saveResident(area)
+        try app.saveManualVisit(Place(name: "", observedAt: start, device: pin))
+        try app.saveManualVisit(Place(name: "一楼", observedAt: start.addingTimeInterval(30), device: pin))
+        let rows = try context.fetch(FetchDescriptor<Visit>(sortBy: [SortDescriptor(\Visit.observedAt)]))
+        XCTAssertEqual(rows.map(\.title), ["办公楼", "一楼"])
+        XCTAssertEqual(rows.map(\.matchedPreset), [true, false])
+        XCTAssertEqual(rows.map(\.residentID), [area.id, area.id])
+    }
+
+    @MainActor
+    func testConfirmedPinLooksUpOnlyUnmatchedLocation() async throws {
+        let box = try Ledger.container(memory: true)
+        let locations = Locations(context: box.mainContext, demo: false, storage: nil)
+        let center = Point(lng: 117, lat: 39)
+        let area = ResidentPlace(name: "西门", center: center, radius: 10)
+        locations.saveResident(area)
+        let time = try localDate()
+        let inside = Place(name: "", observedAt: time, device: center)
+        let outside = Place(name: "", observedAt: time, device: Point(lng: 117, lat: 39.0003))
+        var queries: [NearbyQuery] = []
+        let lookup: PlaceMatcher.Lookup = { request in
+            queries.append(request)
+            return try JSONDecoder().decode(
+                MapResponse.self, from: Data(#"{"status":"1","pois":[{"name":"路口","distance":"10"}]}"#.utf8))
+        }
+        let local = try await locations.resolve(inside, using: lookup)
+        XCTAssertEqual(local.name, area.name)
+        XCTAssertTrue(queries.isEmpty)
+        let other = try await locations.resolve(outside, using: lookup)
+        XCTAssertEqual(other.name, "路口")
+        XCTAssertEqual(other.device, outside.device)
+        XCTAssertEqual(other.observedAt, time)
+        XCTAssertEqual(queries.count, 1)
+        XCTAssertNil(queries.first?.keyword)
+        let offline = try await locations.resolve(outside) { _ in throw LedgerError.network }
+        XCTAssertEqual(offline, outside)
+    }
+
     func testStrictThresholdAndMissingValues() throws {
         for distance in [0.0, 0.01, 99.99999] { XCTAssertTrue(PlaceMatcher.withinReuseRange(distance)) }
         for distance in [-1, 100, 100.000001, Double.nan, .infinity] {

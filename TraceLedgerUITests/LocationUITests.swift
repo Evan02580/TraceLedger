@@ -30,42 +30,48 @@ final class LocationUITests: XCTestCase {
         button.tap()
     }
 
-    func testManualLocationAndPreferredPlaces() {
-        app.buttons["mark"].firstMatch.tap()
+    func testManualLocationAndResidentPlace() {
+        app.buttons["设置"].firstMatch.tap()
+        let residents = app.buttons["常驻点配置"].firstMatch
+        XCTAssertTrue(residents.waitForExistence(timeout: 5))
+        residents.tap()
+        let heading = app.navigationBars["常驻点配置"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["自动记录位置"].exists)
+        XCTAssertFalse(app.staticTexts["记录间隔"].exists)
+        app.buttons["添加常驻点"].firstMatch.tap()
         respond(to: ".*(使用.*期间|使用.*时允许|While Using|Allow Once|允许一次).*")
         XCTAssertTrue(app.staticTexts["pickedCoordinate"].waitForExistence(timeout: 24))
+        let name = app.textFields["pickedPlaceName"].firstMatch
+        name.tap()
+        name.typeText("Garden")
+        app.buttons["收起键盘"].firstMatch.tap()
+        app.buttons["confirmPlace"].firstMatch.tap()
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Garden'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        heading.buttons.firstMatch.tap()
+        XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
+        residents.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        app.buttons["足迹"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["0 条记录"].waitForExistence(timeout: 5))
+        app.buttons["mark"].firstMatch.tap()
+        let suggested = app.textFields.matching(
+            NSPredicate(format: "identifier == 'pickedPlaceName' AND value == 'Garden'"))
+        XCTAssertTrue(suggested.firstMatch.waitForExistence(timeout: 24))
         app.buttons["confirmPlace"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["1 条记录"].waitForExistence(timeout: 5))
-        app.buttons.matching(NSPredicate(format: "label CONTAINS '手动记录'")).firstMatch.tap()
+        let visit = app.buttons.matching(NSPredicate(format: "label CONTAINS '手动记录' AND label CONTAINS 'Garden'"))
+        visit.firstMatch.tap()
         let title = app.textViews["placeTitle"].firstMatch
         let field = title.exists ? title : app.textFields["placeTitle"].firstMatch
         field.tap()
-        field.typeText("Riverside")
+        field.typeText(" Riverside")
         app.buttons["保存"].firstMatch.tap()
         XCTAssertTrue(
             app.buttons.matching(NSPredicate(format: "label CONTAINS 'Riverside'")).firstMatch.waitForExistence(
                 timeout: 6))
-        app.buttons["设置"].firstMatch.tap()
-        app.buttons["服务配置"].firstMatch.tap()
-        let preferred = app.buttons["优先匹配的地点"].firstMatch
-        XCTAssertTrue(preferred.waitForExistence(timeout: 5))
-        preferred.tap()
-        let heading = app.navigationBars["优先匹配的地点"].firstMatch
-        XCTAssertTrue(heading.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.switches["自动记录位置"].exists)
-        XCTAssertFalse(app.staticTexts["记录间隔"].exists)
-        let preset = app.textViews["预设地点"].firstMatch
-        let places = preset.exists ? preset : app.textFields["预设地点"].firstMatch
-        places.tap()
-        places.typeText("Riverside")
-        app.buttons["完成"].firstMatch.tap()
-        XCTAssertTrue(heading.waitForNonExistence(timeout: 5))
-        preferred.tap()
-        XCTAssertTrue(heading.waitForExistence(timeout: 5))
-        XCTAssertEqual(places.value as? String, "Riverside")
-        app.buttons["完成"].firstMatch.tap()
-        app.buttons["足迹"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["1 条记录"].waitForExistence(timeout: 5))
     }
 
     func testCompactShortcutImports() {

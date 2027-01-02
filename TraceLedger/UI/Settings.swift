@@ -72,7 +72,8 @@ private struct SettingsDetail: View {
                         AutomaticRecordingToggle()
                         SettingsToggle(
                             title: "记账时补充地点", symbol: "location", isOn: $manager.attach,
-                            explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。高德匹配到 500 米内的商户后，随账单保存位置，并单独通知记录时间和地点。")
+                            explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。高德匹配到 500 米内的商户后，随账单保存位置。仅后台快捷指令发送位置通知。"
+                        )
                     }
                 case .records:
                     SettingsGroup {
@@ -343,7 +344,7 @@ private struct AutomaticRecordingToggle: View {
     var body: some View {
         SettingsToggle(
             title: "自动记账", symbol: "bolt", isOn: Binding(get: { state.autoRecord }, set: setEnabled),
-            explanation: "快捷指令在后台记账，成功后会发送通知。识别失败、信息不全或疑似重复时，点「账单待确认」通知即可核对并补填。",
+            explanation: "快捷指令在后台记账并发送通知。没写时间就用当前时间，相差满 3 天时请核对。过零点后打开迹账，会自动确认已核实的单笔消费。疑似重复、付款异常或信息不全的账单仍需手动确认。",
             requesting: requesting,
             notificationsUnavailable: state.autoRecord && state.notificationUnavailable && !requesting
         )

@@ -127,7 +127,7 @@ extension Samples {
         }
         if ProcessInfo.processInfo.arguments.contains("-incompleteReceipt") {
             let intent = ReceiptTextIntent()
-            intent.text = "商户名称 山野面包房\n实付 27.80"
+            intent.text = "商户名称 山野面包房\n实付 27.80\n支付时间 \(Date().addingDays(-4).label("yyyy/MM/dd HH:mm"))"
             _ = try await intent.perform()
             return
         }

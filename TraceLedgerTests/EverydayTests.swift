@@ -109,8 +109,16 @@ final class EverydayTests: XCTestCase {
         XCTAssertEqual(typed.draft.cents, 2000)
         let image = try await api.recognize("商户名称 山野面包房\n实付金额 20", key: "simulated", source: .image, now: now)
         XCTAssertTrue(image.usedModel)
-        XCTAssertEqual(image.draft.time, Receipt.parseDate("2026/01/09 11:22", now: now))
+        XCTAssertEqual(image.draft.time, now)
         XCTAssertEqual(image.draft.source, .screenshot)
+        let input = "16:18\n商户名称 山野面包房\n实付金额 20\n预计送达时间 2026/01/10 19:22"
+        let delivery = try await api.recognize(input, key: "simulated", source: .image, now: now)
+        XCTAssertEqual(delivery.draft.time, now)
+        XCTAssertNil(AutomaticReview.reason(for: delivery, text: input, now: now))
+        let dated = input + "\n下单时间 2026/01/09 11:22"
+        let order = try await api.recognize(dated, key: "simulated", source: .image, now: now)
+        XCTAssertEqual(order.draft.time, Receipt.parseDate("2026/01/09 11:22", now: now))
+        XCTAssertNil(AutomaticReview.reason(for: order, text: dated, now: now))
     }
 
     func testNoKeyOfflineAndRateLimitKeepTheDraft() async throws {
@@ -157,6 +165,24 @@ final class EverydayTests: XCTestCase {
         let bill = try XCTUnwrap(context.fetch(FetchDescriptor<Bill>()).first)
         XCTAssertEqual(bill.cents, 2000)
         XCTAssertEqual(bill.refunded, 500)
+    }
+
+    @MainActor func testClearOrderCanUseLocalRecognitionWhileOffline() async throws {
+        let box = try Ledger.container(memory: true)
+        let input = "订单信息\n配送服务 美团快送\n商品费用\n河畔咖啡（东街…＞进商家粉丝群\n共1件\n合计¥18"
+        let now = Date()
+        let result = try await ShortcutRecorder.process(
+            .text(input), in: box.mainContext, locations: nil, key: "offline", now: now, service: client())
+        XCTAssertNil(result.reason)
+        XCTAssertEqual(result.draft.time, now)
+        XCTAssertEqual(result.draft.product, "河畔咖啡")
+        XCTAssertEqual(result.draft.cents, 1800)
+        let unpaid = try await ShortcutRecorder.process(
+            .text("当前状态 已取消\n" + input), in: box.mainContext, locations: nil, key: "offline",
+            now: now, service: client())
+        XCTAssertNotNil(unpaid.reason)
+        XCTAssertTrue(try ShortcutRecorder.confirmOverdue(in: box.mainContext, now: now.addingDays(1)).isEmpty)
+        XCTAssertEqual(try box.mainContext.fetchCount(FetchDescriptor<Bill>()), 1)
     }
 
     @MainActor func testRefundNetAndCSV() throws {

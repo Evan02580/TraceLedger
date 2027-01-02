@@ -65,7 +65,7 @@ enum TextReader {
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "en-US"]
         request.usesLanguageCorrection = true
-        request.customWords = ["实付金额", "商户名称", "光盘行动", "账单详情", "支付时间", "交易时间"]
+        request.customWords = ["实付金额", "商户名称", "光盘行动", "账单详情", "支付时间", "交易时间", "商品费用", "下单时间", "合计"]
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         try Task.checkCancellation()
         let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
@@ -122,6 +122,7 @@ struct ServiceClient {
         do {
             var draft = try await modelDraft(
                 text, key: key, source: source, prompts: prompts, now: now, timeout: timeout)
+            fallback.reconcileOrderMerchant(in: &draft)
             if !fallback.draft.refund.isEmpty
                 && (draft.cents == fallback.draft.cents || draft.cents == Money.cents(fallback.draft.amount))
             {
@@ -172,7 +173,7 @@ struct ServiceClient {
         }
         let content = try JSONDecoder().decode(Envelope.self, from: data).choices.first?.message.content ?? ""
         try Task.checkCancellation()
-        return try Receipt.modelLine(content, now: now, textInput: source == .text ? text : nil)
+        return try Receipt.modelLine(content, now: now, input: text, source: source)
     }
 
     // A successful local fallback cannot verify the key. Use only synthetic data and the default prompt.

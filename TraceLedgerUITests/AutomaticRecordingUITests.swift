@@ -85,7 +85,7 @@ final class AutomaticRecordingUITests: XCTestCase {
     func testPendingCanBeReopenedAndSaved() {
         runShortcut(expected: "账单待确认", flag: "-incompleteReceipt")
         XCTAssertTrue(app.navigationBars["确认账单"].waitForExistence(timeout: 5))
-        attachScreen("核对缺失时间")
+        attachScreen("核对较早的消费时间")
         app.buttons["取消"].firstMatch.tap()
         let review = app.buttons["pendingReceipt"].firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 4))

@@ -8,12 +8,15 @@ final class PendingReceipt {
     var received: Date
     var reason: String
     var usedModel: Bool
+    // Older drafts lack the source text needed to verify payment status. Keep them for manual review.
+    var allowOvernight: Bool = false
     private var payload: Data
 
-    init(_ result: Recognition, reason: String, received: Date) throws {
+    init(_ result: Recognition, reason: String, received: Date, allowOvernight: Bool = false) throws {
         id = UUID()
         self.received = received
         self.reason = reason
+        self.allowOvernight = allowOvernight
         usedModel = result.usedModel
         // Keep the editable fields only. Neither the screenshot nor the full OCR text is persisted.
         payload = try PropertyListEncoder().encode(result.draft)
@@ -36,6 +39,40 @@ final class PendingReceipt {
 @MainActor
 enum ShortcutRecorder {
     static let duplicateReason = "同一分钟已有商户和金额相同的账单，请确认是否为另一笔消费。"
+
+    // Use the day of capture, not the transaction day. A backdated bill still gets today for review.
+    static func confirmOverdue(
+        in context: ModelContext, now: Date = .now, excluding editing: UUID? = nil
+    ) throws -> Set<UUID> {
+        let today = Calendar.current.startOfDay(for: now)
+        let query = FetchDescriptor<PendingReceipt>(
+            predicate: #Predicate { $0.allowOvernight && $0.received < today }, sortBy: [SortDescriptor(\.received)]
+        )
+        let pending = try context.fetch(query)
+        var confirmed = Set<UUID>()
+        var foundDuplicate = false
+        do {
+            for item in pending where item.id != editing {
+                let draft = item.draft
+                guard draft.valid, draft.time <= now, let net = draft.cents, net > 0 else { continue }
+                // A manual save or an earlier item in this batch may have recorded it already.
+                if try Ledger.duplicate(draft, in: context, except: nil) {
+                    item.reason = duplicateReason
+                    item.allowOvernight = false
+                    foundDuplicate = true
+                    continue
+                }
+                _ = try Ledger.stage(draft, in: context)
+                confirmed.insert(item.id)
+                context.delete(item)
+            }
+        } catch {
+            context.rollback()
+            throw error
+        }
+        if !confirmed.isEmpty || foundDuplicate { try Ledger.commit(context) }
+        return confirmed
+    }
 
     struct Outcome {
         let route: ReceiptRoute
@@ -63,7 +100,7 @@ enum ShortcutRecorder {
         prompts: ReceiptPrompts = .init(), now: Date = .now, service: ServiceClient = .live
     ) async throws -> Outcome {
         var result: Recognition
-        var reason: String?
+        var review: AutomaticReview.Review?
         do {
             let text: String
             switch input {
@@ -73,42 +110,43 @@ enum ShortcutRecorder {
             }
             result = try await service.recognize(
                 text, key: key, source: input.promptSource, prompts: prompts, now: now, timeout: 9)
-            reason = AutomaticReview.reason(for: result, text: text, now: now)
+            review = AutomaticReview.review(for: result, text: text, now: now)
         } catch {
             try Task.checkCancellation()
             result = Recognition(draft: Draft(time: now, source: .shortcut))
             if case LedgerError.shortcutScreen = error {
-                reason = LedgerError.shortcutScreen.localizedDescription
+                review = .init(reason: LedgerError.shortcutScreen.localizedDescription)
             } else {
-                reason = "未能识别付款内容，请手动填写，或在付款详情页重新截屏。"
+                review = .init(reason: "未能识别付款内容，请手动填写，或在付款详情页重新截屏。")
             }
         }
         result.draft.source = .shortcut
-        if reason == nil, let locations, locations.authorized || locations.demo,
+        if review == nil, let locations, locations.authorized || locations.demo,
             result.draft.shouldAttachLocation(enabled: locations.attach, now: now)
         {
             // Never request authorization or depend on GPS for a background payment.
             result.draft.place = await locations.shortcutPlace(for: result.draft)
         }
         try Task.checkCancellation()
-        return try commit(result, reason: reason, in: context, now: now)
+        return try commit(result, review: review, in: context, now: now)
     }
 
     // No suspension point between duplicate detection and saving, even for simultaneous shortcut runs.
     private static func commit(
-        _ result: Recognition, reason: String?, in context: ModelContext, now: Date
+        _ result: Recognition, review initial: AutomaticReview.Review?, in context: ModelContext, now: Date
     ) throws -> Outcome {
         let draft = result.draft
-        var review = reason
-        if review == nil {
-            if !draft.valid {
-                review = "账单信息不完整，请补全后再保存。"
-            } else if try Ledger.duplicate(draft, in: context, except: nil) {
-                review = duplicateReason
-            }
+        var review = initial
+        if !draft.valid {
+            review = review ?? .init(reason: "账单信息不完整，请补全后再保存。")
+        } else if review == nil || review?.allowOvernight == true,
+            try Ledger.duplicate(draft, in: context, except: nil)
+        {
+            review = .init(reason: duplicateReason)
         }
         if let review {
-            let item = try PendingReceipt(result, reason: review, received: now)
+            let item = try PendingReceipt(
+                result, reason: review.reason, received: now, allowOvernight: review.allowOvernight)
             context.insert(item)
             try Ledger.commit(context)
             return Outcome(review: item, draft: draft)

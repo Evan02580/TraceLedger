@@ -43,31 +43,46 @@ final class ReceiptNotificationTests: XCTestCase {
         XCTAssertTrue(hidden.content.userInfo.isEmpty)
     }
 
-    @MainActor func testSavedLocationFollowsItsReceiptAndUsesTheObservationTime() throws {
+    @MainActor func testInAppSavesKeepFeedbackInTheAppEvenWithLocationAndAutomaticRecordingEnabled() throws {
+        let state = AppState()
+        try XCTSkipUnless(state.isolated)
+        let context = try XCTUnwrap(state.container?.mainContext)
+        state.autoRecord = true
+        let bill = try Ledger.save(sample, in: context)
+        state.didSaveBill(bill, editing: false, previousVisitID: nil)
+        XCTAssertEqual(state.toast, "账单已保存")
+        try state.saveManualVisit(Place(name: "书店", observedAt: .now))
+        XCTAssertEqual(state.toast, "已在本机记录位置")
+        var draft = sample
+        draft.place = nil
+        let other = try Ledger.save(draft, in: context)
+        try Ledger.save(sample, editing: other, in: context)
+        state.didSaveBill(other, editing: true, previousVisitID: nil)
+        XCTAssertEqual(state.toast, "账单已保存")
+    }
+
+    @MainActor func testBackgroundLocationFollowsItsReceiptAndUsesTheObservationTime() throws {
         let box = try Ledger.container(memory: true)
         var draft = sample
         let time = sample.time.addingTimeInterval(180)
         draft.place = Place(name: "  咖啡店北门  ", observedAt: time, device: Point(lng: 117.1, lat: 39.1))
         let bill = try Ledger.save(draft, in: box.mainContext)
         let visit = try XCTUnwrap(bill.visit)
-        for automatic in [true, false] {
-            let requests = ReceiptNotifications.requests(
-                for: .init(saved: bill), masked: false, automatic: automatic)
-            XCTAssertEqual(requests.map(\.content.title), [automatic ? "已自动记账" : "已记账", "已记录位置"])
-            let first = try XCTUnwrap(requests.first)
-            let second = try XCTUnwrap(requests.last)
-            XCTAssertFalse(first.content.body.contains("北门"))
-            XCTAssertNotEqual(first.identifier, second.identifier)
-            XCTAssertNil(first.trigger)
-            let trigger = try XCTUnwrap(second.trigger as? UNTimeIntervalNotificationTrigger)
-            XCTAssertGreaterThan(trigger.timeInterval, 0)
-            XCTAssertFalse(trigger.repeats)
-            XCTAssertEqual(second.content.body, time.label("HH:mm") + " · 咖啡店北门")
-            XCTAssertEqual(second.identifier, "visit." + visit.id.uuidString)
-            XCTAssertTrue(second.content.userInfo.isEmpty && second.content.attachments.isEmpty)
-            XCTAssertTrue(ReceiptNotifications.shouldPresent(second.identifier))
-            XCTAssertNil(ReceiptRoute(notificationID: second.identifier))
-        }
+        let requests = ReceiptNotifications.requests(for: .init(saved: bill), masked: false)
+        XCTAssertEqual(requests.map(\.content.title), ["已自动记账", "已记录位置"])
+        let first = try XCTUnwrap(requests.first)
+        let second = try XCTUnwrap(requests.last)
+        XCTAssertFalse(first.content.body.contains("北门"))
+        XCTAssertNotEqual(first.identifier, second.identifier)
+        XCTAssertNil(first.trigger)
+        let trigger = try XCTUnwrap(second.trigger as? UNTimeIntervalNotificationTrigger)
+        XCTAssertGreaterThan(trigger.timeInterval, 0)
+        XCTAssertFalse(trigger.repeats)
+        XCTAssertEqual(second.content.body, time.label("HH:mm") + " · 咖啡店北门")
+        XCTAssertEqual(second.identifier, "visit." + visit.id.uuidString)
+        XCTAssertTrue(second.content.userInfo.isEmpty && second.content.attachments.isEmpty)
+        XCTAssertTrue(ReceiptNotifications.shouldPresent(second.identifier))
+        XCTAssertNil(ReceiptRoute(notificationID: second.identifier))
     }
 
     func testIndependentVisitWithOnlyCoordinatesDoesNotExposeThem() {

@@ -68,14 +68,15 @@ final class ReceiptPromptTests: XCTestCase {
     func testTextWithoutTimeUsesNowAndKeepsStrictModelValidation() throws {
         let now = try XCTUnwrap(Receipt.parseDate("2026/11/12 17:45", now: .now))
         let expense = "2026/11/11 12:00|餐饮|20.00|午饭"
-        XCTAssertEqual(try Receipt.modelLine(expense, now: now, textInput: "午饭花了20").time, now)
-        XCTAssertEqual(try Receipt.modelLine(expense, now: now, textInput: "午饭花了20").source, .text)
+        XCTAssertEqual(try Receipt.modelLine(expense, now: now, input: "午饭花了20", source: .text).time, now)
+        XCTAssertEqual(try Receipt.modelLine(expense, now: now, input: "午饭花了20", source: .text).source, .text)
         let yesterday = try Receipt.modelLine(expense, now: now)
         for input in ["昨天午饭花了20", "11/11 12:00 午饭 20", "昨天下午十二点 午饭 20"] {
-            XCTAssertEqual(try Receipt.modelLine(expense, now: now, textInput: input).time, yesterday.time)
+            XCTAssertEqual(
+                try Receipt.modelLine(expense, now: now, input: input, source: .text).time, yesterday.time)
         }
         for invalid in [expense + "\n额外信息", "2026/11/11 12:00|虚构类别|20|午饭", "2026/11/11 12:00|餐饮|-20|午饭"] {
-            XCTAssertThrowsError(try Receipt.modelLine(invalid, now: now, textInput: "午饭花了20"))
+            XCTAssertThrowsError(try Receipt.modelLine(invalid, now: now, input: "午饭花了20", source: .text))
         }
     }
 
@@ -95,23 +96,23 @@ final class ReceiptPromptTests: XCTestCase {
             XCTAssertNil(parsed.message, input)
             XCTAssertFalse(parsed.usedModel)
             XCTAssertFalse(Receipt.local(input, now: now).draft.valid, input)
-            XCTAssertNotNil(AutomaticReview.reason(for: parsed, text: input, now: now), input)
+            XCTAssertNil(AutomaticReview.reason(for: parsed, text: input, now: now), input)
         }
         for input in ["支付失败 20", "午饭 0", "午饭 20 咖啡 15", "订单号 12345", "余额 999", "退款 20", "花了 20", "午饭 -15"] {
             XCTAssertFalse(Receipt.local(input, now: now, source: .text).draft.valid, input)
         }
     }
 
-    @MainActor func testAutomaticTextInputWithoutTimeStillNeedsReview() async throws {
+    @MainActor func testAutomaticTextInputWithoutTimeUsesCaptureTime() async throws {
         let box = try Ledger.container(memory: true)
         let now = Date()
         let outcome = try await ShortcutRecorder.process(
             .text("午饭花了20"), in: box.mainContext, locations: nil, key: nil, now: now)
-        guard case .review = outcome.route else { return XCTFail("缺少时间时不应自动保存") }
+        guard case .bill = outcome.route else { return XCTFail("缺少时间时应按当前时间自动保存") }
         XCTAssertEqual(outcome.draft.product, "午饭")
         XCTAssertEqual(outcome.draft.source, .shortcut)
         XCTAssertEqual(outcome.draft.time, now)
-        XCTAssertTrue(outcome.reason?.contains("时间") == true)
-        XCTAssertEqual(try box.mainContext.fetchCount(FetchDescriptor<Bill>()), 0)
+        XCTAssertNil(outcome.reason)
+        XCTAssertEqual(try box.mainContext.fetchCount(FetchDescriptor<Bill>()), 1)
     }
 }

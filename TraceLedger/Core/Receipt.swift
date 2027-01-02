@@ -5,6 +5,7 @@ struct Recognition {
     var message: String?
     var usedModel: Bool = false
     var skipModel: Bool = false
+    var order: ReceiptOrder?
 }
 
 extension Draft {
@@ -75,7 +76,7 @@ enum Receipt {
         let joined = lines.joined(separator: "\n")
         let origin: Source = source == .text ? .text : .screenshot
         var draft = Draft(time: now, source: origin)
-        if let structured = try? modelLine(text, now: now, textInput: source == .text ? text : nil) {
+        if let structured = try? structuredLine(text, now: now, source: source) {
             return Recognition(draft: structured)
         }
         func blocked(_ message: String) -> Recognition {
@@ -107,18 +108,17 @@ enum Receipt {
             return String(joined[r]).trimmed
         }
         let number = #"\s*[:：]?\s*[-−]?\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9.,:/\-])"#
-        var amount: Int?
-        for label in ["实际支付金额|实际支付|实付金额|实付|实付合计", "支付金额|付款金额|交易金额|扣款金额", "订单金额|订单合计|合计金额", "商品金额"] {
-            if let s = match("(?:" + label + ")" + number) {
-                if s.range(of: #"^0+(?:\.0{1,2})?$"#, options: .regularExpression) != nil {
-                    return blocked("付款金额为 0 元，已跳过订单原价。请核对后再记账。")
-                }
-                if let n = Money.cents(s) {
-                    amount = n
-                    break
-                }
-            }
+        let order = ReceiptOrder(joined)
+        let price =
+            match("(?:实际支付金额|实际支付|实际付款|实付款|实付金额|实付合计|实付)" + number)
+            ?? match("(?:支付金额|付款金额|交易金额|扣款金额)" + number)
+            ?? order?.totals.first
+            ?? match("(?:订单金额|订单合计|合计金额)" + number)
+            ?? match("商品金额" + number)
+        if let price, price.contains(#/^0+(?:\.0{1,2})?$/#) {
+            return blocked("付款金额为 0 元，已跳过订单原价。请核对后再记账。")
         }
+        var amount = price.flatMap(Money.cents)
         if amount == nil, let s = match(#"^(?:人民币)?\s*(?:[¥￥]|[-−])"# + number) { amount = Money.cents(s) }
         if amount == nil, let s = match(#"^([0-9][0-9,]*\.[0-9]{2})\s*元?$"#) { amount = Money.cents(s) }
         if let paid = amount {
@@ -129,7 +129,12 @@ enum Receipt {
             draft.amount = Money.string(paid, grouped: false)
             if refund > 0 { draft.refund = Money.string(refund, grouped: false) }
         }
-        for label in ["商户全称|商户名称|商家名称|收款方|交易对方|商户|商家|收款人", "商品说明|商品名称|商品|消费项目"] {
+        draft.product = order?.merchant ?? ""
+        let labels = [
+            "商户全称|商户名称|商家名称|收款方|交易对方|商户|商家(?!按)|收款人",
+            #"商品说明|商品名称|商品(?!\s*费\s*用)|消费项目"#,
+        ]
+        for label in labels where draft.product.isEmpty {
             if let name = match("^(?:" + label + #")\s*[:：]?\s*([^\n]{1,90})$"#),
                 name.range(of: #"^(支付方式|订单号|支付时间|商户单号|交易时间|交易单号|[0-9¥￥])"#, options: .regularExpression) == nil
             {
@@ -137,7 +142,7 @@ enum Receipt {
                 break
             }
         }
-        if draft.product.isEmpty {
+        if draft.product.isEmpty && order == nil {
             draft.product =
                 lines.first { line in
                     (2...40).contains(line.count) && line.range(of: #"[\p{L}]"#, options: .regularExpression) != nil
@@ -149,16 +154,10 @@ enum Receipt {
         }
         draft.category = category(draft.product + " " + (match(#"^商品说明\s*[:：]?\s*([^\n]+)"#) ?? ""))
         if draft.product.contains("光盘行动") { draft.product = "学校食堂" }
-        let dates = ["交易时间", "支付时间", "付款时间", "创建时间"].compactMap { label in
-            match(label + #"\s*[:：]?\s*([^\n]+)"#).flatMap { parseDate($0, now: now) }
-        }
-        let parsed = dates.first ?? parseDate(joined, now: now)
-        if let parsed { draft.time = parsed }
-        let message =
-            !draft.valid
-            ? "有些字段没识别清楚，请核对并补全。"
-            : parsed == nil && source == .image ? "未识别出交易时间，暂用当前时间。" : nil
-        return Recognition(draft: draft, message: message)
+        let stamp = ReceiptTime(joined, now: now)
+        draft.time = stamp.date ?? now
+        let message = draft.valid ? stamp.problem : "有些字段没识别清楚，请核对并补全。"
+        return Recognition(draft: draft, message: message, order: order)
     }
 
     /// Accept a single description and price. Detailed bills still go through the labeled-field parser.
@@ -190,19 +189,36 @@ enum Receipt {
             time: now, source: .text)
     }
 
-    static func modelLine(_ value: String, now: Date, textInput: String? = nil) throws -> Draft {
+    static func structuredLine(
+        _ value: String, now: Date, source: ReceiptPromptSource = .image
+    ) throws -> Draft {
         let parts = value.trimmed.components(separatedBy: "|").map(\.trimmed)
         guard parts.count == 4, !value.trimmed.contains("\n"),
             parts[0].range(of: #"^20\d\d/\d\d/\d\d \d\d:\d\d$"#, options: .regularExpression) != nil,
-            let date = parseDate(parts[0], now: now), date <= now.addingTimeInterval(300),
+            let date = parseDate(parts[0], now: now),
             let category = Category(rawValue: parts[1]),
             let amount = Money.cents(parts[2]), !parts[3].isEmpty, parts[3].count <= 120
         else { throw LedgerError.unrecognized }
-        // If a description omitted time, a model's guess must not silently backdate the purchase.
-        let useCurrentTime = textInput.map { !hasTimeReference($0) } ?? false
         return Draft(
             product: parts[3], category: category, amount: Money.string(amount, grouped: false),
-            time: useCurrentTime ? now : date, source: textInput == nil ? .screenshot : .text)
+            time: date, source: source == .text ? .text : .screenshot)
+    }
+
+    static func modelLine(
+        _ value: String, now: Date, input: String? = nil, source: ReceiptPromptSource = .image
+    ) throws -> Draft {
+        var draft = try structuredLine(value, now: now, source: source)
+        let stamp = input.map { ReceiptTime(normalizeOCR($0), now: now) }
+        if let input, stamp?.date == nil, stamp?.problem == nil {
+            // A prose description can use relative expressions. Ignore incidental clocks in screenshots.
+            let description = source == .text && !input.contains("\n") && hasTimeReference(input)
+            if !description { draft.time = now }
+        }
+        // Only accept future times when the user supplied them explicitly.
+        guard draft.time <= now.addingTimeInterval(300) || draft.time == stamp?.date else {
+            throw LedgerError.unrecognized
+        }
+        return draft
     }
 
     private static func hasTimeReference(_ text: String) -> Bool {

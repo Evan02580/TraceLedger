@@ -101,9 +101,7 @@ enum ReceiptNotifications {
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
-    static func requests(
-        for outcome: ShortcutRecorder.Outcome, masked: Bool, automatic: Bool = true
-    ) -> [UNNotificationRequest] {
+    static func requests(for outcome: ShortcutRecorder.Outcome, masked: Bool) -> [UNNotificationRequest] {
         let content = UNMutableNotificationContent()
         content.threadIdentifier = "receipts"
         content.sound = .default
@@ -111,7 +109,7 @@ enum ReceiptNotifications {
         let timestamp = draft.time.label("HH:mm")
         switch outcome.route {
         case .bill:
-            content.title = automatic ? "已自动记账" : "已记账"
+            content.title = "已自动记账"
             let merchant = draft.product.trimmed.prefix(while: { !$0.isNewline }).prefix(32)
             var fields = [timestamp, draft.category.rawValue]
             if !masked, let cents = draft.cents { fields.append("¥" + Money.string(cents)) }

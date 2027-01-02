@@ -194,7 +194,22 @@ final class AppState {
     func dayChanged(now: Date = .now) {
         if !now.sameDay(activeDay), day.sameDay(activeDay) { day = now }
         activeDay = now
+        confirmOverdue(now: now)
         refreshWidget()
+    }
+
+    private func confirmOverdue(now: Date = .now) {
+        guard !busy, let context = container?.mainContext else { return }
+        // Do not invalidate an open editor. Dismissing it will run the check again.
+        var editing: UUID?
+        if case .review(let item) = modal?.screen, item.modelContext != nil { editing = item.id }
+        do {
+            let confirmed = try ShortcutRecorder.confirmOverdue(in: context, now: now, excluding: editing)
+            queuedReviews.removeAll { confirmed.contains($0) }
+            for id in confirmed { ReceiptNotifications.clear(.review(id)) }
+        } catch {
+            show("跨日自动确认未完成，账单仍在待确认列表中。")
+        }
     }
 
     private func refreshWidget() {
@@ -250,27 +265,13 @@ final class AppState {
         }
     }
 
-    // Existing expenses only get a new notification when a location is added for the first time.
+    // Form saves give feedback in the app. Only background shortcuts post notifications.
     func didSaveBill(_ bill: Bill, editing: Bool, previousVisitID: UUID?) {
         if editing { ReceiptNotifications.clear(.bill(bill.id)) }
         if let previousVisitID, previousVisitID != bill.visit?.id {
             ReceiptNotifications.clearVisit(previousVisitID)
         }
-        guard previousVisitID == nil, let visit = bill.visit else { return show("账单已保存") }
-        let requests =
-            editing
-            ? [ReceiptNotifications.visitRequest(id: visit.id, place: visit.place)]
-            : ReceiptNotifications.requests(for: .init(saved: bill), masked: masked, automatic: false)
-        notifyFromForm(requests, fallback: "账单已保存")
-    }
-
-    private func notifyFromForm(_ requests: [UNNotificationRequest], fallback: String) {
-        guard !isolated else { return show(fallback) }
-        Task {
-            _ = try? await ReceiptNotifications.authorize()
-            await notify(requests)
-            if notificationUnavailable { show(fallback) }
-        }
+        show("账单已保存")
     }
 
     func receive(_ route: ReceiptRoute) {
@@ -281,6 +282,7 @@ final class AppState {
 
     func resumeNotifications() {
         guard let context = container?.mainContext, modal == nil, !busy else { return }
+        confirmOverdue()
         if let action = pendingHomeAction {
             pendingHomeAction = nil
             day = .now
@@ -327,11 +329,9 @@ final class AppState {
             let previous = try Ledger.previousIndependent(at: point.observedAt, in: context)
             place = PlaceMatcher.reusingName(from: previous, for: point) ?? point
         }
-        let visit = try Ledger.addVisit(place, source: .manual, in: context)
+        try Ledger.addVisit(place, source: .manual, in: context)
         day = point.observedAt
-        notifyFromForm(
-            [ReceiptNotifications.visitRequest(id: visit.id, place: visit.place)],
-            fallback: demo ? "已添加示例足迹" : "已在本机记录位置")
+        show(demo ? "已添加示例足迹" : "已在本机记录位置")
     }
 }
 

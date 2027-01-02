@@ -4,6 +4,7 @@ import SwiftUI
 /// must not also trigger the underlying button.
 struct RecordMenuButton<Label: View>: View {
     @Environment(\.ledgerPalette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
     var showsEdit = false
     let open: () -> Void
     let remove: () -> Void
@@ -12,6 +13,7 @@ struct RecordMenuButton<Label: View>: View {
     @State private var holding = false
 
     var body: some View {
+        let selection = showsEdit ? RecordSelection.resident : RecordSelection.journal
         let button = Button {
             if !presented && !holding { open() }
         } label: {
@@ -20,68 +22,107 @@ struct RecordMenuButton<Label: View>: View {
         .buttonStyle(Press())
         Group {
             if showsEdit {
-                button.gesture(ResidentHold(holding: $holding, presented: $presented))
+                button.gesture(ResidentHold(holding: $holding, presented: $presented, enabled: isEnabled))
             } else {
                 button.simultaneousGesture(LongPressGesture().onEnded { _ in presented = true })
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: presented) { _, open in open }
-        .background(presented ? palette.chip : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .background(presented ? palette.chip : .clear, in: selection)
         .background {
-            RecordMenuAnchor(presented: $presented, edit: showsEdit ? open : nil, remove: remove)
-                .allowsHitTesting(false).accessibilityHidden(true)
+            RecordMenuAnchor(
+                presented: $presented, selection: selection, edit: showsEdit ? open : nil, remove: remove
+            ).allowsHitTesting(false).accessibilityHidden(true)
         }
+        .contentShape([.interaction, .accessibility], Rectangle())
         .accessibilityAction(named: "删除", remove)
     }
 }
 
-/// Observe the hold alongside the list's native reorder gesture. Once the
-/// finger moves, the list owns the drag even if it ends back on the same row.
+/// Only the background extends into the margins. The button keeps its original content shape.
+struct RecordSelection: Shape {
+    static let journal = Self(horizontal: 9, vertical: 0)
+    static let resident = Self(horizontal: 8, vertical: 3)
+    let horizontal: CGFloat
+    let vertical: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let bounds = rect.insetBy(dx: -horizontal, dy: -vertical)
+        return RoundedRectangle(cornerRadius: 12).path(in: bounds)
+    }
+}
+
+/// List defers a competing long press until the reorder gesture ends. Observe
+/// touches without claiming them so the menu can appear while the finger is down.
 private struct ResidentHold: UIGestureRecognizerRepresentable {
     @Binding var holding: Bool
     @Binding var presented: Bool
+    let enabled: Bool
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var start: CGPoint?
+    final class Observer: UIGestureRecognizer {
+        var hold: ResidentHold?
+        private var start: CGPoint?
+        private var pending: Task<Void, Never>?
 
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool { true }
-    }
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let press = UILongPressGestureRecognizer()
-        press.delegate = context.coordinator
-        return press
-    }
-
-    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
-        let point = press.location(in: press.view?.window)
-        let coordinator = context.coordinator
-        switch press.state {
-        case .began:
-            coordinator.start = point
-            holding = true
-            presented = true
-        case .changed:
-            if let start = coordinator.start, hypot(point.x - start.x, point.y - start.y) > 10 {
-                coordinator.start = nil
-                presented = false
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard start == nil, touches.count == 1 else {
+                cancel()
+                return
             }
-        default:
-            presented = press.state == .ended && coordinator.start != nil
-            coordinator.start = nil
-            holding = false
+            start = touches.first?.location(in: nil)
+            pending = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                guard let hold = self?.hold, hold.enabled else { return }
+                hold.holding = true
+                hold.presented = true
+            }
         }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let start, let point = touches.first?.location(in: nil) else { return }
+            if hypot(point.x - start.x, point.y - start.y) > 10 { cancel() }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            // Leave the menu up for a tap, but never compete for the list's drag.
+            state = .failed
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { cancel() }
+
+        private func cancel() {
+            if hold?.holding == true { hold?.presented = false }
+            state = .failed
+        }
+
+        override func reset() {
+            pending?.cancel()
+            pending = nil
+            start = nil
+            if hold?.holding == true { hold?.holding = false }
+            super.reset()
+        }
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> Observer {
+        let observer = Observer()
+        observer.delaysTouchesEnded = false
+        return observer
+    }
+
+    func updateUIGestureRecognizer(_ observer: Observer, context: Context) {
+        observer.hold = self
+        observer.isEnabled = enabled
     }
 }
 
 /// Anchor the system's horizontal edit menu to the row without offering clipboard actions.
 private struct RecordMenuAnchor: UIViewRepresentable {
     @Binding var presented: Bool
+    let selection: RecordSelection
     let edit: (() -> Void)?
     let remove: () -> Void
 
@@ -103,7 +144,9 @@ private struct RecordMenuAnchor: UIViewRepresentable {
         func editMenuInteraction(
             _ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration
         ) -> CGRect {
-            interaction.view?.bounds ?? .null
+            guard let bounds = interaction.view?.bounds, let menu else { return .null }
+            // The system adds its own gap above or below the target rect.
+            return bounds.insetBy(dx: 0, dy: 9 - menu.selection.vertical)
         }
 
         func editMenuInteraction(

@@ -147,7 +147,10 @@ struct SlidingJournalRows<Rows: View>: View {
         }
         .modifier(JournalRowOffset(slide: slide))
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        // Let the selection extend into the margins without changing row or page width.
+        .padding(.horizontal, RecordSelection.journal.horizontal)
         .clipped()
+        .padding(.horizontal, -RecordSelection.journal.horizontal)
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: { width in

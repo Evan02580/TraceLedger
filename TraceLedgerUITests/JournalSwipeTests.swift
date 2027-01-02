@@ -55,13 +55,23 @@ final class JournalSwipeTests: XCTestCase {
     private func deleteByLongPress(
         _ row: XCUIElement, at x: CGFloat = 0.5, screenshot name: String? = nil, line: UInt = #line
     ) -> XCUIElement {
+        let original = row.frame
         row.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).press(forDuration: 1)
         let action = app.menuItems["删除"].firstMatch
         XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 3), line: line)
         XCTAssertFalse(app.navigationBars["编辑账单"].exists, line: line)
         XCTAssertFalse(app.navigationBars["位置详情"].exists, line: line)
-        XCTAssertLessThan(action.frame.width, 125, line: line)
-        XCTAssertTrue(action.frame.maxY <= row.frame.minY || action.frame.minY >= row.frame.maxY, line: line)
+        let selected = row.frame
+        XCTAssertEqual(selected.minX, original.minX, accuracy: 1, line: line)
+        XCTAssertEqual(selected.minY, original.minY, accuracy: 1, line: line)
+        XCTAssertEqual(selected.width, original.width, accuracy: 1, line: line)
+        XCTAssertEqual(selected.height, original.height, accuracy: 1, line: line)
+        let menu = action.frame
+        XCTAssertLessThan(menu.width, 125, line: line)
+        // The system can place the menu on either side of the row vertically.
+        let gap = max(selected.minY - menu.maxY, menu.minY - selected.maxY)
+        XCTAssertGreaterThanOrEqual(gap, 0, line: line)
+        XCTAssertLessThanOrEqual(gap, 9, line: line)
         if let name { screenshot(name) }
         action.tap()
         let undo = app.buttons["撤销"].firstMatch

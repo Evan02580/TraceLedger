@@ -233,10 +233,12 @@ final class PlacePickerTests: XCTestCase {
         let library = row("Library")
         let edit = app.menuItems["编辑"].firstMatch
         let remove = app.menuItems["删除"].firstMatch
-        func checkMenu() {
-            garden.press(forDuration: 1)
+        func checkMenu(holdingFor duration: TimeInterval = 1) {
+            let original = garden.frame
+            garden.press(forDuration: duration)
             XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 3))
             XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            XCTAssertEqual(garden.frame, original)
             XCTAssertEqual(edit.frame.midY, remove.frame.midY, accuracy: 2)
             XCTAssertLessThanOrEqual(edit.frame.maxX, remove.frame.minX)
         }
@@ -244,7 +246,7 @@ final class PlacePickerTests: XCTestCase {
         XCTAssertTrue(garden.waitForExistence(timeout: 5))
         XCTAssertLessThan(garden.frame.midY, studio.frame.midY)
         XCTAssertLessThan(studio.frame.midY, library.frame.midY)
-        checkMenu()
+        checkMenu(holdingFor: 3)
         screenshot("多常驻点长按菜单")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
         XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
@@ -260,7 +262,19 @@ final class PlacePickerTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertLessThan(studio.frame.midY, garden.frame.midY)
         XCTAssertLessThan(garden.frame.midY, library.frame.midY)
+
+        // Drag back after the menu has had time to open on the lifted row.
+        let back = studio.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        garden.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 1.5, thenDragTo: back, withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertFalse(edit.exists)
+        XCTAssertFalse(remove.exists)
+        XCTAssertLessThan(garden.frame.midY, studio.frame.midY)
         checkMenu()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
+        garden.tap()
+        XCTAssertTrue(app.navigationBars["编辑常驻点"].waitForExistence(timeout: 5))
     }
 
     func testResidentOrderBreaksDistanceTie() {

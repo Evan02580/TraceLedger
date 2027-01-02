@@ -460,17 +460,18 @@ struct ExpenseForm: View {
             draft.place = Place(name: placeName.trimmed, observedAt: draft.time)
         }
         do {
+            let previousVisit = editing?.visit?.id
+            let bill: Bill
             if let pending {
                 let route = ReceiptRoute.review(pending.id)
-                try pending.confirm(draft, in: context)
+                bill = try pending.confirm(draft, in: context)
                 ReceiptNotifications.clear(route)
             } else {
-                try Ledger.save(draft, editing: editing, in: context)
-                if let editing { ReceiptNotifications.clear(.bill(editing.id)) }
+                bill = try Ledger.save(draft, editing: editing, in: context)
             }
             state.day = draft.time
+            state.didSaveBill(bill, editing: editing != nil, previousVisitID: previousVisit)
             dismiss()
-            state.show("账单已保存")
         } catch {
             submitted = false
             locating = false

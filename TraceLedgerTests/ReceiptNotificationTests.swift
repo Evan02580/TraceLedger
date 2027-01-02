@@ -21,31 +21,77 @@ final class ReceiptNotificationTests: XCTestCase {
         }
     }
 
-    func testSavedReceiptExposesOnlyMerchantNetAmountAndCategory() {
-        let route = ReceiptRoute.bill(UUID())
-        let request = ReceiptNotifications.request(route, draft: sample, reason: "识别原文", masked: false)
-        XCTAssertEqual(ReceiptRoute(notificationID: request.identifier), route)
+    @MainActor func testSavedReceiptShowsTimeCategoryNetAmountThenMerchant() throws {
+        let box = try Ledger.container(memory: true)
+        var draft = sample
+        draft.place = nil
+        let bill = try Ledger.save(draft, in: box.mainContext)
+        let outcome = ShortcutRecorder.Outcome(saved: bill)
+        let requests = ReceiptNotifications.requests(for: outcome, masked: false)
+        XCTAssertEqual(requests.count, 1)
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(ReceiptRoute(notificationID: request.identifier), .bill(bill.id))
+        XCTAssertTrue(ReceiptNotifications.shouldPresent(request.identifier))
         XCTAssertNil(request.trigger)
         XCTAssertEqual(request.content.title, "已自动记账")
-        XCTAssertEqual(request.content.body, sample.time.label("HH:mm") + " · 小巷咖啡 · ¥27.80 · 餐饮")
+        XCTAssertEqual(request.content.body, sample.time.label("HH:mm") + " · 餐饮 · ¥27.80 · 小巷咖啡")
         XCTAssertTrue(request.content.userInfo.isEmpty)
         XCTAssertTrue(request.content.attachments.isEmpty)
-        let hidden = ReceiptNotifications.request(route, draft: sample, reason: nil, masked: true)
+        let hidden = try XCTUnwrap(ReceiptNotifications.requests(for: outcome, masked: true).first)
         XCTAssertEqual(hidden.identifier, request.identifier)
-        XCTAssertEqual(hidden.content.body, sample.time.label("HH:mm") + " · 小巷咖啡 · 餐饮")
+        XCTAssertEqual(hidden.content.body, sample.time.label("HH:mm") + " · 餐饮 · 小巷咖啡")
         XCTAssertTrue(hidden.content.userInfo.isEmpty)
     }
 
-    func testUnverifiedReceiptNeverDisplaysRawReasonOrDraft() {
-        let route = ReceiptRoute.review(UUID())
+    @MainActor func testSavedLocationFollowsItsReceiptAndUsesTheObservationTime() throws {
+        let box = try Ledger.container(memory: true)
+        var draft = sample
+        let time = sample.time.addingTimeInterval(180)
+        draft.place = Place(name: "  咖啡店北门  ", observedAt: time, device: Point(lng: 117.1, lat: 39.1))
+        let bill = try Ledger.save(draft, in: box.mainContext)
+        let visit = try XCTUnwrap(bill.visit)
+        for automatic in [true, false] {
+            let requests = ReceiptNotifications.requests(
+                for: .init(saved: bill), masked: false, automatic: automatic)
+            XCTAssertEqual(requests.map(\.content.title), [automatic ? "已自动记账" : "已记账", "已记录位置"])
+            let first = try XCTUnwrap(requests.first)
+            let second = try XCTUnwrap(requests.last)
+            XCTAssertFalse(first.content.body.contains("北门"))
+            XCTAssertNotEqual(first.identifier, second.identifier)
+            XCTAssertNil(first.trigger)
+            let trigger = try XCTUnwrap(second.trigger as? UNTimeIntervalNotificationTrigger)
+            XCTAssertGreaterThan(trigger.timeInterval, 0)
+            XCTAssertFalse(trigger.repeats)
+            XCTAssertEqual(second.content.body, time.label("HH:mm") + " · 咖啡店北门")
+            XCTAssertEqual(second.identifier, "visit." + visit.id.uuidString)
+            XCTAssertTrue(second.content.userInfo.isEmpty && second.content.attachments.isEmpty)
+            XCTAssertTrue(ReceiptNotifications.shouldPresent(second.identifier))
+            XCTAssertNil(ReceiptRoute(notificationID: second.identifier))
+        }
+    }
+
+    func testIndependentVisitWithOnlyCoordinatesDoesNotExposeThem() {
+        let place = Place(name: "", observedAt: .now, device: Point(lng: 117.1, lat: 39.1))
+        let request = ReceiptNotifications.visitRequest(id: UUID(), place: place)
+        XCTAssertNil(request.trigger)
+        XCTAssertEqual(request.content.body, place.observedAt.label("HH:mm") + " · 已记录坐标")
+        XCTAssertTrue(ReceiptNotifications.shouldPresent(request.identifier))
+        XCTAssertFalse(ReceiptNotifications.shouldPresent("visit.invalid"))
+        XCTAssertNil(ReceiptRoute(notificationID: request.identifier))
+    }
+
+    func testUnverifiedReceiptNeverDisplaysRawReasonOrDraft() throws {
         let secret = "识别原文 私密地址 29.90"
         for (reason, expected) in [
             ("可能重复", "重复"), ("金额不明", "金额"), ("商户不明", "商户"), ("时间不明", "时间"),
             ("疑似多笔", "多笔"), ("请核对交易状态", "付款成功"), ("未识别", "补填"), ("快捷指令", "重新截屏"), ("", "未自动保存"),
         ] {
-            let request = ReceiptNotifications.request(route, draft: sample, reason: reason + secret, masked: false)
+            let item = try PendingReceipt(Recognition(draft: sample), reason: reason + secret, received: .now)
+            let requests = ReceiptNotifications.requests(for: .init(review: item, draft: sample), masked: false)
+            XCTAssertEqual(requests.count, 1)
+            let request = try XCTUnwrap(requests.first)
             let message = request.content
-            XCTAssertEqual(ReceiptRoute(notificationID: request.identifier), route)
+            XCTAssertEqual(ReceiptRoute(notificationID: request.identifier), .review(item.id))
             XCTAssertEqual(message.title, "账单待确认")
             XCTAssertTrue(message.body.hasPrefix(sample.time.label("HH:mm") + " · "))
             XCTAssertTrue(message.attachments.isEmpty && message.userInfo.isEmpty)

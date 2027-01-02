@@ -72,7 +72,7 @@ private struct SettingsDetail: View {
                         AutomaticRecordingToggle()
                         SettingsToggle(
                             title: "记账时补充地点", symbol: "location", isOn: $manager.attach,
-                            explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。高德匹配到 500 米内的商户后，才会随账单保存位置。")
+                            explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。高德匹配到 500 米内的商户后，随账单保存位置，并单独通知记录时间和地点。")
                     }
                 case .records:
                     SettingsGroup {
@@ -86,10 +86,82 @@ private struct SettingsDetail: View {
             }.screenMargins()
         }
         .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SettingsBar(title: page.rawValue).background(palette.canvas.ignoresSafeArea(edges: .top))
+        }
         .background(palette.canvas.ignoresSafeArea())
-        .navigationTitle(page.rawValue)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+// The stack's shared bar stays at the screen edge during an interactive pop.
+// A bar inside the destination keeps the native title and button on the moving page.
+private struct SettingsBar: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        controller.bar.standardAppearance = appearance
+        controller.bar.scrollEdgeAppearance = appearance
+        let item = UINavigationItem(title: title)
+        let image = UIImage(
+            systemName: "chevron.backward", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold))
+        let back = UIBarButtonItem(primaryAction: UIAction(image: image) { [dismiss] _ in dismiss() })
+        back.accessibilityLabel = "返回设置"
+        back.tintColor = .label
+        item.leftBarButtonItem = back
+        controller.bar.items = [item]
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.bar.topItem?.title = title
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: Controller, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        let height = uiViewController.bar.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+            .height
+        return CGSize(width: width, height: max(44, height))
+    }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        let bar = UINavigationBar()
+        private weak var edge: UIGestureRecognizer?
+        private weak var previousDelegate: UIGestureRecognizerDelegate?
+        private var wasEnabled = false
+
+        override func loadView() { view = bar }
+
+        // A hidden stack bar can disable edge swipes. Restore the native interaction
+        // only while this detail is visible, including when a swipe is cancelled.
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let gesture = navigationController?.interactivePopGestureRecognizer,
+                gesture.delegate !== self
+            else { return }
+            edge = gesture
+            previousDelegate = gesture.delegate
+            wasEnabled = gesture.isEnabled
+            gesture.delegate = self
+            gesture.isEnabled = true
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            guard let edge, edge.delegate === self else { return }
+            edge.delegate = previousDelegate
+            edge.isEnabled = wasEnabled
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let navigationController else { return false }
+            return navigationController.viewControllers.count > 1
+                && navigationController.transitionCoordinator == nil
+        }
     }
 }
 
@@ -211,6 +283,7 @@ private struct SettingsInfo: View {
         } label: {
             Image(systemName: notificationsUnavailable ? "info.circle.fill" : "info.circle")
                 .foregroundStyle(notificationsUnavailable ? Ink.caution : Ink.sub)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(Press()).accessibilityLabel(label)
@@ -270,7 +343,7 @@ private struct AutomaticRecordingToggle: View {
     var body: some View {
         SettingsToggle(
             title: "自动记账", symbol: "bolt", isOn: Binding(get: { state.autoRecord }, set: setEnabled),
-            explanation: "快捷指令在后台记账，点通知可修改。识别失败、信息不全或疑似重复的账单会留在账本里待确认。",
+            explanation: "快捷指令在后台记账，成功后会发送通知。识别失败、信息不全或疑似重复时，点「账单待确认」通知即可核对并补填。",
             requesting: requesting,
             notificationsUnavailable: state.autoRecord && state.notificationUnavailable && !requesting
         )
@@ -330,6 +403,7 @@ enum BundledShortcut: String {
 
 private struct ShortcutRow: View {
     @Environment(\.ledgerPalette) private var palette
+    @Environment(AppState.self) private var state
     let kind: BundledShortcut
     @State private var preview: URL?
     @State private var missing = false
@@ -344,8 +418,12 @@ private struct ShortcutRow: View {
                     missing = true
                     return
                 }
-                UIApplication.shared.open(url) { accepted in
-                    if !accepted { preview = url }
+                Task {
+                    // A location automation may be the only shortcut in use. Ask while the app is active.
+                    if kind == .location, !state.isolated {
+                        _ = try? await ReceiptNotifications.authorize()
+                    }
+                    if !(await UIApplication.shared.open(url)) { preview = url }
                 }
             } label: {
                 Text("导入").font(.subheadline.weight(.semibold))
@@ -368,6 +446,13 @@ private struct ShortcutRow: View {
 
 extension Secret {
     fileprivate var title: String { self == .deepSeek ? "DeepSeek" : "高德地图" }
+    fileprivate var keyAddress: String {
+        switch self {
+        case .deepSeek: "platform.deepseek.com/api_keys"
+        case .amap: "console.amap.com/dev/key/app"
+        }
+    }
+
     fileprivate var info: String {
         switch self {
         case .deepSeek:
@@ -432,14 +517,51 @@ private struct ServicePanel: View {
                     .padding(.top, 4)
             }
             if let failure { Message(text: failure, warning: true).padding(.top, 4) }
+            if let url = URL(string: "https://" + kind.keyAddress) {
+                keyApplication(url).padding(.top, 4)
+            }
         }
         .padding(.top, 4).padding(.bottom, 14)
         .onAppear { configured = !state.isolated && kind.read() != nil }
         .onDisappear { resetTest() }
     }
 
+    private func keyApplication(_ url: URL) -> some View {
+        let keyType = kind == .deepSeek ? "API Key" : "Web 服务 Key"
+        let layout =
+            type.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            Link(destination: url) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text("申请 \(keyType)")
+                        Image(systemName: "arrow.up.right").imageScale(.small).accessibilityHidden(true)
+                    }
+                    Text(verbatim: kind.keyAddress).font(.footnote).foregroundStyle(Ink.sub)
+                }
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }
+            .accessibilityLabel("申请 \(kind.title) \(keyType)")
+            .accessibilityValue(url.absoluteString)
+            Button {
+                UIPasteboard.general.string = url.absoluteString
+                state.show("已复制 \(kind.title) 密钥申请网址")
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.on.doc").accessibilityHidden(true)
+                    Text("复制网址")
+                }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .layoutPriority(1).accessibilityLabel("复制 \(kind.title) 密钥申请网址")
+        }
+        .buttonStyle(Press()).font(.footnote.weight(.medium)).foregroundStyle(palette.accent)
+    }
+
     private var title: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: type.isAccessibilitySize ? 8 : 0) {
             Text(kind.title).font(.headline)
             SettingsInfo(label: kind.title + " 说明", explanation: kind.info)
         }

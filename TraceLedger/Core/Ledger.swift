@@ -283,7 +283,6 @@ enum Ledger {
         if let editing {
             guard editing.modelContext != nil && !editing.isDeleted else { throw LedgerError.missing }
             bill = editing
-            bill.occurredAt = draft.time
             bill.cents = cents
             bill.refunded = draft.returnedCents ?? 0
             bill.kind = draft.category.rawValue
@@ -295,7 +294,11 @@ enum Ledger {
             context.insert(bill)
         }
         var linkedPlace = draft.place
-        if linkedPlace?.device == nil { linkedPlace?.observedAt = draft.time }
+        // A text-only place follows the purchase until its time is edited separately.
+        if linkedPlace?.device == nil, bill.visit == nil || bill.visit?.observedAt == bill.occurredAt {
+            linkedPlace?.observedAt = draft.time
+        }
+        bill.occurredAt = draft.time
         if bill.visit?.place != linkedPlace {
             if let old = bill.visit {
                 bill.visit = nil
@@ -310,7 +313,8 @@ enum Ledger {
         return bill
     }
 
-    static func addVisit(_ place: Place, source: Source, in context: ModelContext) throws {
+    @discardableResult
+    static func addVisit(_ place: Place, source: Source, in context: ModelContext) throws -> Visit {
         if [.manual, .shortcut, .automatic].contains(source), !place.candidate, place.device != nil {
             // Include newer samples so a delayed callback can never remove a later observation.
             let prior = try recentIndependent(through: .distantFuture, limit: 2, in: context)
@@ -332,8 +336,10 @@ enum Ledger {
                 }
             }
         }
-        context.insert(Visit(place, source: source))
+        let visit = Visit(place, source: source)
+        context.insert(visit)
         try commit(context)
+        return visit
     }
 
     // Read the saved samples, including unnamed fixes, so renames and deletions take effect immediately.

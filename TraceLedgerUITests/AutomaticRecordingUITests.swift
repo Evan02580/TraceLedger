@@ -14,51 +14,76 @@ final class AutomaticRecordingUITests: XCTestCase {
         add(attachment)
     }
 
-    private func sendReceipt(incomplete: Bool) {
+    private func runShortcut(expected: String, flag: String? = nil) {
         continueAfterFailure = false
         app.launchArguments = [
             "-demo", "-shortcuts", "-verifyBackgroundReceipt", "-AppleLanguages", "(zh-Hans)", "-AppleLocale",
             "zh_CN",
         ]
-        if incomplete { app.launchArguments.append("-incompleteReceipt") }
+        if let flag { app.launchArguments.append(flag) }
         app.launch()
         let toggle = app.switches["自动记账"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "0")
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         let allow = system.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "允许"])).firstMatch
-        if allow.waitForExistence(timeout: 2) { allow.tap() }
+        if !toggle.isEnabled && allow.waitForExistence(timeout: 8) { allow.tap() }
+        XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertEqual(toggle.value as? String, "1")
         XCTAssertFalse(app.links["前往通知设置"].exists)
         attachScreen("自动记账设置")
         XCUIDevice.shared.press(.home)
-        let expected = incomplete ? "账单待确认" : "已自动记账"
         let notification = system.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", expected)
         ).firstMatch
-        let visible = notification.waitForExistence(timeout: 4)
+        let visible = notification.waitForExistence(timeout: 8)
         attachScreen(expected)
         XCTAssertNotEqual(app.state, .runningForeground)
         XCTAssertTrue(visible)
-        notification.tap()
+        if flag == "-receiptWithLocation" {
+            let visit = system.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS '已记录位置' AND label CONTAINS '成都道店'")
+            ).firstMatch
+            XCTAssertTrue(visit.waitForExistence(timeout: 8))
+            attachScreen("随账单记录位置")
+            visit.tap()
+        } else {
+            notification.tap()
+        }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
     }
 
-    func testTapSuccessAndEdit() {
-        sendReceipt(incomplete: false)
-        XCTAssertTrue(app.navigationBars["编辑账单"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.textFields["amount"].value as? String, "27.80")
-        XCTAssertEqual(app.textFields["product"].value as? String, "山野面包房")
-        app.buttons["超市"].firstMatch.tap()
-        app.buttons["save"].firstMatch.tap()
+    func testTapSuccessDoesNotOpenAnEditor() {
+        runShortcut(expected: "已自动记账")
+        XCTAssertTrue(app.navigationBars["快捷指令配置"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["编辑账单"].exists)
+        app.buttons["账本"].firstMatch.tap()
         let item = app.buttons.matching(NSPredicate(format: "label CONTAINS '山野面包房'")).firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 6))
         item.tap()
-        XCTAssertTrue(app.buttons["超市"].firstMatch.isSelected)
+        XCTAssertTrue(app.navigationBars["编辑账单"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["amount"].value as? String, "27.80")
+    }
+
+    func testTapLocationDoesNotOpenAnEditor() {
+        runShortcut(expected: "已记录位置", flag: "-locationOnly")
+        XCTAssertTrue(app.navigationBars["快捷指令配置"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["位置详情"].exists)
+        app.buttons["足迹"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["8 条记录"].waitForExistence(timeout: 5))
+    }
+
+    func testReceiptNotificationIsFollowedByItsLocation() {
+        runShortcut(expected: "已自动记账", flag: "-receiptWithLocation")
+        XCTAssertTrue(app.navigationBars["快捷指令配置"].waitForExistence(timeout: 5))
+        app.buttons["账本"].firstMatch.tap()
+        let saved = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS '山野面包房' AND label CONTAINS '成都道店'"))
+        XCTAssertTrue(saved.firstMatch.waitForExistence(timeout: 5))
     }
 
     func testPendingCanBeReopenedAndSaved() {
-        sendReceipt(incomplete: true)
+        runShortcut(expected: "账单待确认", flag: "-incompleteReceipt")
         XCTAssertTrue(app.navigationBars["确认账单"].waitForExistence(timeout: 5))
         attachScreen("核对缺失时间")
         app.buttons["取消"].firstMatch.tap()

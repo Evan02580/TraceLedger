@@ -394,8 +394,16 @@ private struct VisitEditor: View {
     @Environment(\.modelContext) var context
     @Environment(AppState.self) var state
     let visit: Visit
-    @State private var title = ""
+    @State private var title: String
+    @State private var observedAt: Date
     @State private var failure: String?
+
+    init(visit: Visit) {
+        self.visit = visit
+        _title = State(initialValue: visit.title)
+        _observedAt = State(initialValue: visit.observedAt)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -409,7 +417,7 @@ private struct VisitEditor: View {
                         TextField("为地点取名", text: $title, axis: .vertical).font(.headline).frame(minHeight: 44)
                             .accessibilityIdentifier("placeTitle")
                         Divider()
-                        LabeledContent("记录时间", value: visit.observedAt.label("yyyy/M/d HH:mm"))
+                        VisitTimePicker(time: $observedAt)
                         LabeledContent("来源", value: visit.origin)
                         if let bill = visit.bill { LabeledContent("关联账单", value: bill.product) }
                         if let point = visit.place.device { LabeledContent("设备经纬度", value: point.pair) }
@@ -438,30 +446,14 @@ private struct VisitEditor: View {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") {
-                            guard visit.modelContext != nil, !visit.isDeleted else { return }
-                            if title.trimmed.isEmpty && visit.place.device == nil {
-                                failure = "请填写地点名称。"
-                                return
-                            }
-                            if title.trimmed != visit.title {
-                                visit.title = title.trimmed
-                                visit.candidate = false
-                                visit.reusedName = false
-                            }
-                            commit()
+                            do {
+                                try state.updateVisit(visit, title: title, observedAt: observedAt)
+                                dismiss()
+                            } catch { failure = error.localizedDescription }
                         }
                     }
                 }
-                .onAppear { title = visit.title }
-                .interactiveDismissDisabled(visit.title != title)
-
+                .interactiveDismissDisabled(visit.title != title || visit.observedAt != observedAt)
         }
-    }
-    func commit() {
-        do {
-            try Ledger.commit(context)
-            dismiss()
-            state.show("位置记录已更新")
-        } catch { failure = error.localizedDescription }
     }
 }

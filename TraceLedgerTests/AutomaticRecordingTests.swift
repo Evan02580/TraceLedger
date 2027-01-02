@@ -63,7 +63,7 @@ final class AutomaticRecordingTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<Visit>()), 0)
     }
 
-    func testIntentsSaveWithoutChangingUIAndRouteAfterEditing() async throws {
+    func testIntentsSaveWithoutChangingUIAndOnlyReviewsOpenAfterEditing() async throws {
         let state = AppState.shared
         let context = try XCTUnwrap(state.container?.mainContext)
         let previousTab = state.tab
@@ -125,10 +125,9 @@ final class AutomaticRecordingTests: XCTestCase {
         XCTAssertEqual(state.modal?.id, original)
         state.modal = nil
         state.resumeNotifications()
-        guard case .edit(let editor) = state.modal?.screen else { return XCTFail("Missing editor") }
-        XCTAssertEqual(editor.id, bill.id)
-        XCTAssertEqual(state.day, bill.occurredAt)
-        state.modal = nil
+        XCTAssertNil(state.modal)
+        XCTAssertEqual(state.tab, .settings)
+        XCTAssertEqual(state.day, previousDay)
         state.busy = true
         state.receive(.review(item.id))
         XCTAssertNil(state.modal)
@@ -138,6 +137,9 @@ final class AutomaticRecordingTests: XCTestCase {
         XCTAssertEqual(pending.id, item.id)
         state.modal = nil
         state.receive(.bill(UUID()))
+        XCTAssertNil(state.modal)
+        XCTAssertNil(state.toast)
+        state.receive(.review(UUID()))
         XCTAssertNil(state.modal)
         XCTAssertNotNil(state.toast)
     }

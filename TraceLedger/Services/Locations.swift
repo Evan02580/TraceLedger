@@ -133,9 +133,10 @@ final class Locations: NSObject, CLLocationManagerDelegate {
 
     // The signed shortcut supplies the system action's fix, even when the app was not running.
     // This also avoids a second GPS query, a foreground permission prompt and changes to app navigation.
+    @discardableResult
     func recordShortcut(
         _ supplied: CLLocation?, name: String? = nil, at time: Date = .now, using lookup: PlaceMatcher.Lookup? = nil
-    ) async throws {
+    ) async throws -> Visit {
         let fix: CLLocation
         if let supplied {
             fix = supplied
@@ -157,7 +158,7 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         {
             place = reused
         }
-        try Ledger.addVisit(place, source: .shortcut, in: context)
+        return try Ledger.addVisit(place, source: .shortcut, in: context)
     }
 
     func resolve(

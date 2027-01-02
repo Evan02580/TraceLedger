@@ -380,6 +380,7 @@ final class JournalUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 6))
         tap(button("设置"))
+        tap(button("数据与记录"))
         XCTAssertTrue(app.navigationBars["数据与记录"].waitForExistence(timeout: 4))
         tap(button("导入账单和位置"))
         tap(button("试用示例工作簿"))

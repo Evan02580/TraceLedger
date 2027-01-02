@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 import SwiftUI
+import UserNotifications
 
 enum SectionTab: String, CaseIterable {
     case ledger = "账本"
@@ -92,7 +93,7 @@ final class AppState {
         didSet { preferences?.set(autoRecord, forKey: "autoRecord") }
     }
     var notificationUnavailable = false
-    private var queuedRoutes: [ReceiptRoute] = []
+    private var queuedReviews: [UUID] = []
     private var pendingHomeAction: HomeAction?
     var masked = false {
         didSet {
@@ -236,9 +237,12 @@ final class AppState {
         let outcome = try await ShortcutRecorder.process(
             input, in: context, locations: locations, key: isolated ? nil : Secret.deepSeek.read(),
             prompts: receiptPrompts)
+        await notify(ReceiptNotifications.requests(for: outcome, masked: masked))
+    }
+
+    func notify(_ requests: [UNNotificationRequest]) async {
         do {
-            try await ReceiptNotifications.post(
-                outcome.route, draft: outcome.draft, reason: outcome.reason, masked: masked)
+            try await ReceiptNotifications.post(requests)
             notificationUnavailable = false
         } catch {
             // A notification failure must never cause Shortcuts to retry an already committed payment.
@@ -246,8 +250,32 @@ final class AppState {
         }
     }
 
+    // Existing expenses only get a new notification when a location is added for the first time.
+    func didSaveBill(_ bill: Bill, editing: Bool, previousVisitID: UUID?) {
+        if editing { ReceiptNotifications.clear(.bill(bill.id)) }
+        if let previousVisitID, previousVisitID != bill.visit?.id {
+            ReceiptNotifications.clearVisit(previousVisitID)
+        }
+        guard previousVisitID == nil, let visit = bill.visit else { return show("账单已保存") }
+        let requests =
+            editing
+            ? [ReceiptNotifications.visitRequest(id: visit.id, place: visit.place)]
+            : ReceiptNotifications.requests(for: .init(saved: bill), masked: masked, automatic: false)
+        notifyFromForm(requests, fallback: "账单已保存")
+    }
+
+    private func notifyFromForm(_ requests: [UNNotificationRequest], fallback: String) {
+        guard !isolated else { return show(fallback) }
+        Task {
+            _ = try? await ReceiptNotifications.authorize()
+            await notify(requests)
+            if notificationUnavailable { show(fallback) }
+        }
+    }
+
     func receive(_ route: ReceiptRoute) {
-        if !queuedRoutes.contains(route) { queuedRoutes.append(route) }
+        guard case .review(let id) = route else { return }
+        if !queuedReviews.contains(id) { queuedReviews.append(id) }
         resumeNotifications()
     }
 
@@ -262,25 +290,34 @@ final class AppState {
                 return
             }
         }
-        while !queuedRoutes.isEmpty {
-            let route = queuedRoutes.removeFirst()
+        while !queuedReviews.isEmpty {
+            let id = queuedReviews.removeFirst()
             do {
-                switch route {
-                case .bill(let id):
-                    let query = FetchDescriptor<Bill>(predicate: #Predicate { $0.id == id })
-                    guard let bill = try context.fetch(query).first else { throw LedgerError.missing }
-                    tab = .ledger
-                    day = bill.occurredAt
-                    open(.edit(bill))
-                case .review(let id):
-                    let query = FetchDescriptor<PendingReceipt>(predicate: #Predicate { $0.id == id })
-                    guard let item = try context.fetch(query).first else { throw LedgerError.missing }
-                    tab = .ledger
-                    open(.review(item))
-                }
+                let query = FetchDescriptor<PendingReceipt>(predicate: #Predicate { $0.id == id })
+                guard let item = try context.fetch(query).first else { throw LedgerError.missing }
+                tab = .ledger
+                open(.review(item))
                 return
             } catch { show("这笔账单已处理或暂时无法打开。") }
         }
+    }
+
+    func updateVisit(_ visit: Visit, title: String, observedAt: Date) throws {
+        guard let context = container?.mainContext, visit.modelContext === context, !visit.isDeleted else {
+            throw LedgerError.missing
+        }
+        let name = title.trimmed
+        guard !name.isEmpty || visit.place.device != nil else { throw LedgerError.model("请填写地点名称。") }
+        if name != visit.title {
+            visit.title = name
+            visit.candidate = false
+            visit.reusedName = false
+        }
+        visit.observedAt = observedAt
+        try Ledger.commit(context)
+        ReceiptNotifications.clearVisit(visit.id)
+        if !day.sameDay(observedAt) { day = observedAt }
+        show("位置记录已更新")
     }
 
     func saveManualVisit(_ point: Place) throws {
@@ -290,9 +327,11 @@ final class AppState {
             let previous = try Ledger.previousIndependent(at: point.observedAt, in: context)
             place = PlaceMatcher.reusingName(from: previous, for: point) ?? point
         }
-        try Ledger.addVisit(place, source: .manual, in: context)
+        let visit = try Ledger.addVisit(place, source: .manual, in: context)
         day = point.observedAt
-        show(demo ? "已添加示例足迹" : "已在本机记录位置")
+        notifyFromForm(
+            [ReceiptNotifications.visitRequest(id: visit.id, place: visit.place)],
+            fallback: demo ? "已添加示例足迹" : "已在本机记录位置")
     }
 }
 

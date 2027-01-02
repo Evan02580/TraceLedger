@@ -1,6 +1,24 @@
 import MapKit
 import SwiftUI
 
+struct VisitTimePicker: View {
+    @Binding var time: Date
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                Label("记录时间", systemImage: "clock").fixedSize()
+                Text("记录时间").fixedSize()
+                Image(systemName: "clock")
+            }.accessibilityHidden(true)
+            Spacer(minLength: 0)
+            DatePicker("记录时间", selection: $time, displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.compact).labelsHidden().dynamicTypeSize(...DynamicTypeSize.large)
+                .layoutPriority(1).accessibilityIdentifier("visitTime")
+        }.frame(minHeight: 44).font(.subheadline).foregroundStyle(Ink.main)
+    }
+}
+
 /// A map selection is a draft. Only the caller writes it to the ledger after explicit confirmation.
 struct PlacePicker: View {
     @Environment(\.ledgerPalette) private var palette
@@ -188,7 +206,9 @@ struct PlacePicker: View {
                 } else {
                     Text(locating ? "正在定位，也可以拖动地图选点" : "搜索地点、输入经纬度或轻点地图选点")
                 }
-                if independent { timePicker }
+                if independent {
+                    VisitTimePicker(time: Binding(get: { visitTime }, set: changeVisitTime))
+                }
             }
             Button {
                 guard var place = selection, place.device?.valid == true, !locating, !submitted else { return }
@@ -210,23 +230,6 @@ struct PlacePicker: View {
                 .accessibilityIdentifier("confirmPlace").padding(.top, 4)
         }.font(.footnote).foregroundStyle(Ink.sub)
             .padding(.horizontal, 18).padding(.vertical, 12)
-    }
-
-    private var timePicker: some View {
-        HStack(spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                Label("记录时间", systemImage: "clock").fixedSize()
-                Text("记录时间").fixedSize()
-                Image(systemName: "clock")
-            }.accessibilityHidden(true)
-            Spacer(minLength: 0)
-            DatePicker(
-                "记录时间", selection: Binding(get: { visitTime }, set: changeVisitTime),
-                displayedComponents: [.date, .hourAndMinute]
-            )
-            .datePickerStyle(.compact).labelsHidden().dynamicTypeSize(...DynamicTypeSize.large)
-            .layoutPriority(1).accessibilityIdentifier("visitTime")
-        }.frame(minHeight: 44).font(.subheadline).foregroundStyle(Ink.main)
     }
 
     private var selectionTime: Date { independent ? visitTime : .now }

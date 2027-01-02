@@ -1,9 +1,45 @@
 import Foundation
+import Observation
 import XCTest
 
 @testable import TraceLedger
 
 final class JournalWeekTests: XCTestCase {
+    @MainActor func testRepeatedDeleteDragsDoNotInvalidateOtherRows() {
+        let reveal = RowReveal()
+        let active = UUID()
+        let other = UUID()
+        reveal.begin(active, dx: -4)
+        withObservationTracking {
+            XCTAssertEqual(reveal.width(for: other), 0)
+        } onChange: {
+            XCTFail("An inactive row observed the drag distance")
+        }
+        for _ in 0..<5 {
+            for dx in stride(from: -110, through: 10, by: 2) {
+                reveal.move(CGFloat(dx))
+                XCTAssertEqual(reveal.width(for: active), CGFloat(max(0, -dx)))
+            }
+        }
+    }
+
+    @MainActor func testDeleteDragResumesOnlyOnTheSameRow() {
+        let reveal = RowReveal()
+        let first = UUID()
+        let second = UUID()
+        reveal.begin(first, dx: -2)
+        reveal.settle(-45)
+        XCTAssertEqual(reveal.width(for: first), RowReveal.distance)
+        reveal.begin(first, dx: -10)
+        XCTAssertEqual(reveal.width(for: first), RowReveal.distance + 10)
+        reveal.begin(second, dx: -10)
+        XCTAssertEqual(reveal.width(for: first), 0)
+        XCTAssertEqual(reveal.width(for: second), 10)
+        reveal.settle(-RowReveal.distance / 2)
+        XCTAssertNil(reveal.id)
+        XCTAssertEqual(reveal.width(for: second), 0)
+    }
+
     func testHeadingTakesPriorityOverRowsScrolledUnderIt() {
         let row = JournalTarget.row(UUID())
         let bounds: [JournalTarget: CGRect] = [

@@ -173,17 +173,51 @@ private struct JournalBounds: PreferenceKey {
     }
 }
 
-private struct RowReveal {
+/// Keep one reference in the journal environment. Only the active row observes each pan sample.
+@MainActor @Observable
+final class RowReveal {
     static let diameter: CGFloat = 44
     static let distance: CGFloat = diameter + 16
-    var id: UUID?
-    var width: CGFloat = 0
+    private(set) var id: UUID?
+    private var width: CGFloat = 0
+    @ObservationIgnored private var previous: CGFloat = 0
+
+    func width(for row: UUID) -> CGFloat {
+        row == id ? width : 0
+    }
+
+    func begin(_ row: UUID, dx: CGFloat) {
+        previous = width(for: row)
+        if row != id { id = row }
+        move(dx)
+    }
+
+    func move(_ dx: CGFloat) {
+        width = max(0, previous - dx)
+    }
+
+    func settle(_ dx: CGFloat) {
+        if previous - dx > Self.distance / 2 {
+            width = Self.distance
+        } else {
+            close()
+        }
+    }
+
+    func close() {
+        id = nil
+        width = 0
+        previous = 0
+    }
+}
+
+private struct RowActions {
     var remove: (UUID) -> Void = { _ in }
     var close: () -> Void = {}
 }
 
 extension EnvironmentValues {
-    @Entry fileprivate var rowReveal = RowReveal()
+    @Entry fileprivate var rowActions = RowActions()
 }
 
 extension View {
@@ -212,16 +246,17 @@ extension View {
 }
 
 private struct RecordRow: ViewModifier {
-    @Environment(\.rowReveal) private var reveal
+    @Environment(RowReveal.self) private var reveal
+    @Environment(\.rowActions) private var actions
     let id: UUID
     func body(content: Content) -> some View {
-        let width = id == reveal.id ? reveal.width : 0
+        let width = reveal.width(for: id)
         HStack(spacing: 0) {
             content
-                .accessibilityAction(named: "删除") { reveal.remove(id) }
+                .accessibilityAction(named: "删除") { actions.remove(id) }
                 .overlay {
                     if width > 0 {
-                        Color.clear.contentShape(Rectangle()).onTapGesture { reveal.close() }
+                        Color.clear.contentShape(Rectangle()).onTapGesture { actions.close() }
                     }
                 }
             // Keep the amount and the row's tap target clear of the delete button.
@@ -229,9 +264,9 @@ private struct RecordRow: ViewModifier {
         }
         .offset(x: -max(0, width - RowReveal.distance))
         .overlay(alignment: .trailing) {
-            if width > 0 {
+            if reveal.id == id {
                 Button(role: .destructive) {
-                    reveal.remove(id)
+                    actions.remove(id)
                 } label: {
                     Image(systemName: "trash").font(.body.weight(.semibold))
                         .foregroundStyle(.white)
@@ -241,6 +276,8 @@ private struct RecordRow: ViewModifier {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("删除")
+                .accessibilityHidden(width == 0)
+                .allowsHitTesting(width > 0)
                 .offset(x: RowReveal.distance - width)
             }
         }
@@ -253,9 +290,7 @@ private struct JournalSwipes: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var regions: [JournalTarget: CGRect] = [:]
     @State private var target: JournalTarget?
-    @State private var openID: UUID?
-    @State private var previous: CGFloat = 0
-    @State private var width: CGFloat = 0
+    @State private var reveal = RowReveal()
     let slide: JournalSlide?
     let day: Date?
     let rows: [UUID]
@@ -264,10 +299,11 @@ private struct JournalSwipes: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(reveal)
             .environment(
-                \.rowReveal,
-                RowReveal(
-                    id: openID, width: width, remove: delete,
+                \.rowActions,
+                RowActions(
+                    remove: delete,
                     close: {
                         withAnimation(animation) { close() }
                     })
@@ -276,7 +312,7 @@ private struct JournalSwipes: ViewModifier {
             .onPreferenceChange(JournalBounds.self) { frames in
                 let previousFrames = regions
                 regions = frames
-                guard let openID else { return }
+                guard let openID = reveal.id else { return }
                 guard let frame = frames[.row(openID)] else {
                     close()
                     return
@@ -296,9 +332,7 @@ private struct JournalSwipes: ViewModifier {
     }
 
     private func close() {
-        width = 0
-        previous = 0
-        openID = nil
+        reveal.close()
         target = nil
     }
 
@@ -325,37 +359,32 @@ private struct JournalSwipes: ViewModifier {
             target = hit
             // A row owns only leftward pans on day pages. Other lists use right swipes to close.
             if case .row(let id) = hit, slide == nil || dx < 0 {
-                previous = openID == id ? width : 0
-                openID = id
-                width = max(0, previous - dx)
+                reveal.begin(id, dx: dx)
             } else {
-                openID = nil
-                width = 0
+                reveal.close()
                 pageDrag(.moving(step: hit.dayOffset(for: dx), translation: dx))
             }
         case .changed:
-            if let openID, target == .row(openID) {
-                width = max(0, previous - dx)
+            if let openID = reveal.id, target == .row(openID) {
+                reveal.move(dx)
             } else if let target {
                 pageDrag(.moving(step: target.dayOffset(for: dx), translation: dx))
             }
         case .ended:
             guard let target else { return }
             self.target = nil
-            if let id = openID, target == .row(id) {
+            if let id = reveal.id, target == .row(id) {
                 let threshold = min(225, max(116, (regions[target]?.width ?? 360) * 0.48))
                 if -dx >= threshold {
                     delete(id)
                 } else {
-                    withAnimation(animation) {
-                        if previous - dx > RowReveal.distance / 2 { width = RowReveal.distance } else { close() }
-                    }
+                    withAnimation(animation) { reveal.settle(dx) }
                 }
             } else {
                 pageDrag(.finish(step: abs(dx) >= 46 ? target.dayOffset(for: dx) : 0))
             }
         default:
-            if target != nil && openID == nil { pageDrag(.finish(step: 0)) }
+            if target != nil && reveal.id == nil { pageDrag(.finish(step: 0)) }
             withAnimation(animation) { close() }
         }
     }

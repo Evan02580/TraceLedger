@@ -73,12 +73,14 @@ struct MarkPlaceIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("记录\(\.$location)") }
 
     @MainActor func perform() async throws -> some IntentResult {
-        guard let locations = AppState.shared.locations else { throw LedgerError.storage }
+        let state = AppState.shared
+        guard let locations = state.locations else { throw LedgerError.storage }
         let fix = try location.map { placemark in
             guard let fix = placemark.location else { throw LedgerError.timedOut }
             return Self.deviceFix(from: fix, countryCode: placemark.isoCountryCode)
         }
-        try await locations.recordShortcut(fix, name: location?.name)
+        let visit = try await locations.recordShortcut(fix, name: location?.name)
+        await state.notify([ReceiptNotifications.visitRequest(id: visit.id, place: visit.place)])
         return .result()
     }
 
@@ -111,7 +113,18 @@ struct JournalShortcuts: AppShortcutsProvider {
 
 #if DEBUG && targetEnvironment(simulator) && VERIFY_RECEIPT_NOTIFICATIONS
 extension Samples {
-    @MainActor static func sendShortcutReceipt() async throws {
+    @MainActor static func runTestShortcut() async throws {
+        if ProcessInfo.processInfo.arguments.contains("-locationOnly") {
+            _ = try await MarkPlaceIntent().perform()
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-receiptWithLocation") {
+            AppState.shared.locations?.attach = true
+            let intent = ReceiptTextIntent()
+            intent.text = receipt()
+            _ = try await intent.perform()
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("-incompleteReceipt") {
             let intent = ReceiptTextIntent()
             intent.text = "商户名称 山野面包房\n实付 27.80"

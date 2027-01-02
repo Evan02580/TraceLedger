@@ -79,6 +79,7 @@ final class RecordUndo {
         try Ledger.commit(context)
         remember(.bill(value, linked), in: context)
         ReceiptNotifications.clear(.bill(value.id))
+        if let linked { ReceiptNotifications.clearVisit(linked.id) }
     }
 
     func delete(_ visit: Visit, in context: ModelContext) throws {
@@ -89,6 +90,7 @@ final class RecordUndo {
         context.delete(visit)
         try Ledger.commit(context)
         remember(.visit(value, owner: owner), in: context)
+        ReceiptNotifications.clearVisit(value.id)
     }
 
     private func remember(_ deletion: Deletion, in context: ModelContext) {

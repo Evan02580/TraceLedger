@@ -96,6 +96,34 @@ final class AppearanceUITests: XCTestCase {
         }
     }
 
+    func testSettingsBackGestureAndTabReset() {
+        let app = launchSettings()
+        let root = app.staticTexts["设置"].firstMatch
+        XCTAssertTrue(root.waitForExistence(timeout: 5))
+        openPage("快捷指令配置", in: app)
+        let detail = app.navigationBars["快捷指令配置"].firstMatch
+        let back = detail.buttons.firstMatch
+        let initialFrame = back.frame
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.52))
+        edge.press(
+            forDuration: 0.06, thenDragTo: edge.withOffset(CGVector(dx: 52, dy: 0)),
+            withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertEqual(back.frame.minX, initialFrame.minX, accuracy: 1)
+        XCTAssertEqual(back.frame.midY, initialFrame.midY, accuracy: 1)
+        edge.press(
+            forDuration: 0.06, thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * 0.8, dy: 0)),
+            withVelocity: .default, thenHoldForDuration: 0.1)
+        XCTAssertTrue(root.waitForExistence(timeout: 4))
+        openPage("快捷指令配置", in: app)
+        app.buttons["账本"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["manual"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["设置"].firstMatch.tap()
+        XCTAssertTrue(root.waitForExistence(timeout: 4))
+        XCTAssertFalse(detail.exists)
+        XCTAssertTrue(app.buttons["服务配置"].firstMatch.isHittable)
+    }
+
     func testThemeSelectionSurvivesAppearanceAndTabChanges() {
         let app = launchSettings("外观")
         let themes = ["蓝色", "绿色", "黄色", "粉色", "灰色"].map { app.buttons[$0].firstMatch }
@@ -117,6 +145,7 @@ final class AppearanceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["manual"].firstMatch.waitForExistence(timeout: 5))
         attachScreen("黄色主题账本")
         app.buttons["设置"].firstMatch.tap()
+        openPage("外观", in: app)
         XCTAssertTrue(themes[2].wait(for: \.isSelected, toEqual: true, timeout: 3))
         themes[0].tap()
         XCTAssertTrue(themes[0].isSelected)
@@ -189,6 +218,28 @@ final class AppearanceUITests: XCTestCase {
         XCTAssertTrue(visibleChart.waitForExistence(timeout: 5))
         XCTAssertTrue(breakdown.exists)
         XCTAssertFalse(app.staticTexts["¥ ••••"].firstMatch.exists)
+    }
+
+    func testServiceKeyLinksAndCopyFeedback() {
+        let app = launchSettings("服务配置")
+        for (name, keyType, url) in [
+            ("DeepSeek", "API Key", "https://platform.deepseek.com/api_keys"),
+            ("高德地图", "Web 服务 Key", "https://console.amap.com/dev/key/app"),
+        ] {
+            let link = app.descendants(matching: .any).matching(identifier: "申请 \(name) \(keyType)").firstMatch
+            let copy = app.buttons["复制 \(name) 密钥申请网址"].firstMatch
+            XCTAssertTrue(link.waitForExistence(timeout: 4))
+            XCTAssertEqual(link.value as? String, url)
+            XCTAssertTrue(copy.waitForExistence(timeout: 4))
+            XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(copy.frame.width, 44)
+            XCTAssertFalse(link.frame.intersects(copy.frame))
+            if !copy.isHittable { app.swipeUp() }
+            copy.tap()
+            XCTAssertTrue(app.staticTexts["已复制 \(name) 密钥申请网址"].firstMatch.waitForExistence(timeout: 3))
+            XCTAssertTrue(app.navigationBars["服务配置"].exists)
+        }
     }
 
     func testServiceHelpAndSecureFields() {

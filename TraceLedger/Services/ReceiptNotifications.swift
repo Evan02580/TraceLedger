@@ -6,7 +6,7 @@ enum ReceiptRoute: Hashable, Sendable {
     case bill(UUID)
     case review(UUID)
 
-    // The request ID is also the deep link. No receipt or image goes into userInfo.
+    // Keep old IDs for clearing existing notifications. Only reviews open an editor.
     var notificationID: String {
         switch self {
         case .bill(let id): "receipt.bill." + id.uuidString
@@ -28,6 +28,8 @@ enum ReceiptRoute: Hashable, Sendable {
 }
 
 enum ReceiptNotifications {
+    private static let visitPrefix = "visit."
+
     private enum Failure: LocalizedError {
         case unavailable
         var errorDescription: String? { "通知未开启，请打开迹账查看处理结果。" }
@@ -51,7 +53,7 @@ enum ReceiptNotifications {
         }
     }
 
-    /// Called only from the user's opt-in action. Posting never asks for permission.
+    /// Called only for foreground actions. Background shortcuts never prompt for access.
     static func authorize() async throws -> Bool {
         let center = UNUserNotificationCenter.current()
         let status = await center.notificationSettings().authorizationStatus
@@ -68,44 +70,80 @@ enum ReceiptNotifications {
                 || settings.lockScreenSetting == .enabled)
     }
 
-    static func post(_ route: ReceiptRoute, draft: Draft?, reason: String?, masked: Bool) async throws {
+    static func post(_ requests: [UNNotificationRequest]) async throws {
         guard await available() else { throw Failure.unavailable }
-        let notification = request(route, draft: draft, reason: reason, masked: masked)
-        try await UNUserNotificationCenter.current().add(notification)
+        let center = UNUserNotificationCenter.current()
+        for request in requests {
+            do {
+                try await center.add(request)
+            } catch {
+                // Some sessions accept immediate notifications but reject scheduling. Retry only
+                // the companion banner with its original identifier, never the ledger operation.
+                guard let delay = request.trigger as? UNTimeIntervalNotificationTrigger else { throw error }
+                try? await Task.sleep(for: .seconds(delay.timeInterval))
+                try await center.add(
+                    UNNotificationRequest(identifier: request.identifier, content: request.content, trigger: nil))
+            }
+        }
     }
 
     static func clear(_ route: ReceiptRoute) {
-        let ids = [route.notificationID]
+        clear([route.notificationID])
+    }
+
+    static func clearVisit(_ id: UUID) {
+        clear([visitPrefix + id.uuidString])
+    }
+
+    private static func clear(_ ids: [String]) {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ids)
         center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 
-    static func request(
-        _ route: ReceiptRoute, draft: Draft?, reason: String?, masked: Bool
-    ) -> UNNotificationRequest {
+    static func requests(
+        for outcome: ShortcutRecorder.Outcome, masked: Bool, automatic: Bool = true
+    ) -> [UNNotificationRequest] {
         let content = UNMutableNotificationContent()
         content.threadIdentifier = "receipts"
         content.sound = .default
-        switch route {
+        let draft = outcome.draft
+        let timestamp = draft.time.label("HH:mm")
+        switch outcome.route {
         case .bill:
-            content.title = "已自动记账"
-            if let draft {
-                let merchant = draft.product.trimmed.prefix(while: { !$0.isNewline }).prefix(32)
-                var fields = [draft.time.label("HH:mm")]
-                if !merchant.isEmpty { fields.append(String(merchant)) }
-                if !masked, let cents = draft.cents { fields.append("¥" + Money.string(cents)) }
-                fields.append(draft.category.rawValue)
-                content.body = fields.joined(separator: " · ")
-            } else {
-                content.body = "点按查看或修改这笔账单。"
-            }
+            content.title = automatic ? "已自动记账" : "已记账"
+            let merchant = draft.product.trimmed.prefix(while: { !$0.isNewline }).prefix(32)
+            var fields = [timestamp, draft.category.rawValue]
+            if !masked, let cents = draft.cents { fields.append("¥" + Money.string(cents)) }
+            if !merchant.isEmpty { fields.append(String(merchant)) }
+            content.body = fields.joined(separator: " · ")
         case .review:
             content.title = "账单待确认"
-            let timestamp = (draft?.time ?? .now).label("HH:mm")
-            content.body = timestamp + " · " + reviewMessage(reason ?? "")
+            content.body = timestamp + " · " + reviewMessage(outcome.reason ?? "")
         }
-        return UNNotificationRequest(identifier: route.notificationID, content: content, trigger: nil)
+        let receipt = UNNotificationRequest(
+            identifier: outcome.route.notificationID, content: content, trigger: nil)
+        guard let id = outcome.visitID, let place = draft.place else { return [receipt] }
+        return [receipt, visitRequest(id: id, place: place, afterBill: true)]
+    }
+
+    static func visitRequest(id: UUID, place: Place, afterBill: Bool = false) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.threadIdentifier = "visits"
+        content.sound = .default
+        content.title = "已记录位置"
+        let name = place.displayName.prefix(while: { !$0.isNewline })
+        content.body = place.observedAt.label("HH:mm") + " · " + name
+        // Let the system deliver the second banner even if Shortcuts has already suspended us.
+        let trigger = afterBill ? UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false) : nil
+        return UNNotificationRequest(identifier: visitPrefix + id.uuidString, content: content, trigger: trigger)
+    }
+
+    static func shouldPresent(_ identifier: String) -> Bool {
+        if identifier.hasPrefix(visitPrefix) {
+            return UUID(uuidString: String(identifier.dropFirst(visitPrefix.count))) != nil
+        }
+        return ReceiptRoute(notificationID: identifier) != nil
     }
 
     private static func reviewMessage(_ reason: String) -> String {
@@ -131,7 +169,7 @@ enum ReceiptNotifications {
         func userNotificationCenter(
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification
         ) async -> UNNotificationPresentationOptions {
-            guard ReceiptRoute(notificationID: notification.request.identifier) != nil else { return [] }
+            guard shouldPresent(notification.request.identifier) else { return [] }
             return [.banner, .list, .sound]
         }
 

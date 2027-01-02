@@ -64,6 +64,12 @@ struct JournalHome: View {
         }
         // Keep the native icon-only bar at the bottom on iPad, without narrowing the page or its sheets.
         .environment(\.horizontalSizeClass, .compact)
+        .onChange(of: state.tab) { previous, _ in
+            guard previous == .settings, state.settingsPage != nil else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { state.settingsPage = nil }
+        }
         .overlay(alignment: .top) {
             if let toast = state.toast {
                 Text(toast).font(.subheadline.bold()).multilineTextAlignment(.center)
@@ -129,12 +135,12 @@ struct JournalHome: View {
                 state.dayChanged()
             }
             #if DEBUG && targetEnvironment(simulator) && VERIFY_RECEIPT_NOTIFICATIONS
-            // UI tests supply a synthetic receipt only after the demo has left the foreground.
+            // Exercise background shortcuts only after the demo has left the foreground.
             if new == .background, state.demo, state.autoRecord, !sentSample,
                 ProcessInfo.processInfo.arguments.contains("-verifyBackgroundReceipt")
             {
                 sentSample = true
-                Task { try? await Samples.sendShortcutReceipt() }
+                Task { try? await Samples.runTestShortcut() }
             }
             #endif
         }

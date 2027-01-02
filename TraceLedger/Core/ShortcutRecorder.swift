@@ -23,11 +23,13 @@ final class PendingReceipt {
         (try? PropertyListDecoder().decode(Draft.self, from: payload)) ?? Draft(time: received, source: .shortcut)
     }
 
-    @MainActor func confirm(_ draft: Draft, in context: ModelContext) throws {
+    @discardableResult
+    @MainActor func confirm(_ draft: Draft, in context: ModelContext) throws -> Bill {
         guard modelContext === context, !isDeleted else { throw LedgerError.missing }
-        _ = try Ledger.stage(draft, in: context)
+        let bill = try Ledger.stage(draft, in: context)
         context.delete(self)
         try Ledger.commit(context)
+        return bill
     }
 }
 
@@ -39,6 +41,21 @@ enum ShortcutRecorder {
         let route: ReceiptRoute
         let draft: Draft
         let reason: String?
+        let visitID: UUID?
+
+        init(saved bill: Bill) {
+            route = .bill(bill.id)
+            draft = bill.draft
+            reason = nil
+            visitID = bill.visit?.id
+        }
+
+        init(review item: PendingReceipt, draft: Draft) {
+            route = .review(item.id)
+            self.draft = draft
+            reason = item.reason
+            visitID = nil
+        }
     }
 
     static func process(
@@ -67,7 +84,7 @@ enum ShortcutRecorder {
             }
         }
         result.draft.source = .shortcut
-        if reason == nil, let locations, locations.authorized,
+        if reason == nil, let locations, locations.authorized || locations.demo,
             result.draft.shouldAttachLocation(enabled: locations.attach, now: now)
         {
             // Never request authorization or depend on GPS for a background payment.
@@ -94,10 +111,10 @@ enum ShortcutRecorder {
             let item = try PendingReceipt(result, reason: review, received: now)
             context.insert(item)
             try Ledger.commit(context)
-            return Outcome(route: .review(item.id), draft: draft, reason: review)
+            return Outcome(review: item, draft: draft)
         }
         let bill = try Ledger.save(draft, in: context)
-        return Outcome(route: .bill(bill.id), draft: draft, reason: nil)
+        return Outcome(saved: bill)
     }
 }
 

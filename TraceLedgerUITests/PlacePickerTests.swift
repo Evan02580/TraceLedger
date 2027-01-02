@@ -53,9 +53,23 @@ final class PlacePickerTests: XCTestCase {
             .firstMatch
         if !inserted.exists { app.swipeUp() }
         XCTAssertTrue(inserted.waitForExistence(timeout: 4))
-        inserted.tap()
-        XCTAssertTrue(app.navigationBars["位置详情"].waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '11:26'")).firstMatch.exists)
+        let detail = app.navigationBars["位置详情"].firstMatch
+        for action in ["取消", "保存"] {
+            inserted.tap()
+            XCTAssertTrue(detail.waitForExistence(timeout: 4))
+            XCTAssertTrue(time.waitForExistence(timeout: 4))
+            time.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.5)).tap()
+            XCTAssertTrue(minute.waitForExistence(timeout: 4))
+            minute.adjust(toPickerWheelValue: "28")
+            detail.tap()
+            tap(action)
+            XCTAssertTrue(detail.waitForNonExistence(timeout: 4))
+            if action == "取消" { XCTAssertTrue(inserted.waitForExistence(timeout: 4)) }
+        }
+        let edited = app.buttons.matching(NSPredicate(format: "label CONTAINS '11:28' AND label CONTAINS '手动'"))
+            .firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 4))
+        XCTAssertFalse(inserted.exists)
     }
 
     func testCancelThenDragAndConfirmIndependentVisit() {

@@ -151,7 +151,15 @@ final class PlacePickerTests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Garden'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(row.frame.height, 72)
-        row.tap()
+        row.press(forDuration: 1)
+        let edit = app.menuItems["编辑"].firstMatch
+        let remove = app.menuItems["删除"].firstMatch
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        screenshot("常驻点长按菜单")
+        XCTAssertEqual(edit.frame.midY, remove.frame.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(edit.frame.maxX, remove.frame.minX)
+        edit.tap()
         XCTAssertTrue(app.navigationBars["编辑常驻点"].waitForExistence(timeout: 5))
         XCTAssertEqual(coordinate.label, center)
         XCTAssertEqual(radius.label, changed)
@@ -162,6 +170,14 @@ final class PlacePickerTests: XCTestCase {
         tap("confirmPlace")
         let edited = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Garden East'")).firstMatch
         XCTAssertTrue(edited.waitForExistence(timeout: 5))
+        edited.press(forDuration: 1)
+        XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 3))
+        remove.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.buttons["删除常驻点"].waitForExistence(timeout: 4))
+        alert.buttons["取消"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(edited.isHittable)
         edited.swipeLeft()
         tap("删除")
         tap("删除常驻点")
@@ -204,6 +220,47 @@ final class PlacePickerTests: XCTestCase {
         screenshot("横屏常驻点")
         tap("取消")
         XCTAssertTrue(app.staticTexts["标记常去的地方"].waitForExistence(timeout: 5))
+    }
+
+    func testResidentHoldAndDragToReorder() {
+        app.launchArguments += ["-automatic", "-residentMenuTest"]
+        app.launch()
+        func row(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        }
+        let garden = row("Garden")
+        let studio = row("Studio")
+        let library = row("Library")
+        let edit = app.menuItems["编辑"].firstMatch
+        let remove = app.menuItems["删除"].firstMatch
+        func checkMenu() {
+            garden.press(forDuration: 1)
+            XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 3))
+            XCTAssertEqual(edit.frame.midY, remove.frame.midY, accuracy: 2)
+            XCTAssertLessThanOrEqual(edit.frame.maxX, remove.frame.minX)
+        }
+
+        XCTAssertTrue(garden.waitForExistence(timeout: 5))
+        XCTAssertLessThan(garden.frame.midY, studio.frame.midY)
+        XCTAssertLessThan(studio.frame.midY, library.frame.midY)
+        checkMenu()
+        screenshot("多常驻点长按菜单")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 3))
+        XCTAssertFalse(remove.exists)
+
+        let start = garden.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = studio.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        screenshot("常驻点长按拖动排序")
+        XCTAssertFalse(edit.exists)
+        XCTAssertFalse(remove.exists)
+        XCTAssertFalse(app.navigationBars["编辑常驻点"].exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertLessThan(studio.frame.midY, garden.frame.midY)
+        XCTAssertLessThan(garden.frame.midY, library.frame.midY)
+        checkMenu()
     }
 
     func testResidentOrderBreaksDistanceTie() {

@@ -3,25 +3,11 @@ import SwiftUI
 
 /// Choose just one action from the initial touch, even if the finger later crosses a divider.
 enum JournalTarget: Hashable {
-    case heading, week
-    case row(UUID)
-    case day
+    case heading, week, day
 
-    static func hit(_ start: CGPoint, bounds: [JournalTarget: CGRect], trailingOnly: Bool = true) -> Self {
-        // A scrolled-off row may still report a frame underneath the fixed heading.
+    static func hit(_ start: CGPoint, bounds: [JournalTarget: CGRect]) -> Self {
         for target in [Self.heading, .week] {
             if let frame = bounds[target], start.y >= frame.minY, start.y <= frame.maxY { return target }
-        }
-        for (region, frame) in bounds {
-            guard case .row = region else { continue }
-            // On a day page, only the right third of the row can start a deletion.
-            // Use the full row (including the timeline rail), independent of reveal width.
-            if trailingOnly {
-                let edge = frame.minX + frame.width * 2 / 3
-                if start.x >= edge, abs(start.y - frame.midY) <= 22, frame.contains(start) { return region }
-            } else if frame.insetBy(dx: 0, dy: min(9, max(0, (frame.height - 44) / 2))).contains(start) {
-                return region
-            }
         }
         return .day
     }
@@ -29,11 +15,7 @@ enum JournalTarget: Hashable {
     func dayOffset(for delta: CGFloat) -> Int {
         guard delta != 0 else { return 0 }
         let direction = delta < 0 ? 1 : -1
-        switch self {
-        case .day: return direction
-        case .heading, .week: return 7 * direction
-        case .row: return delta > 0 ? -1 : 0
-        }
+        return self == .day ? direction : 7 * direction
     }
 }
 
@@ -158,7 +140,6 @@ struct SlidingJournalRows<Rows: View>: View {
             ForEach(dates, id: \.self) { date in
                 let current = date == day
                 rows(date, current)
-                    .environment(\.trackJournalRows, step == 0)
                     .offset(x: current ? 0 : step > 0 ? slide.width : -slide.width)
                     .allowsHitTesting(current)
                     .accessibilityHidden(!current)
@@ -203,14 +184,77 @@ struct HorizontalPan: UIGestureRecognizerRepresentable {
     }
 }
 
-private struct JournalBounds: PreferenceKey {
-    static let defaultValue: [JournalTarget: CGRect] = [:]
-    static func reduce(value: inout [JournalTarget: CGRect], nextValue: () -> [JournalTarget: CGRect]) {
+private struct SwipeBounds<Target: Hashable>: PreferenceKey {
+    static var defaultValue: [Target: CGRect] { [:] }
+    static func reduce(value: inout [Target: CGRect], nextValue: () -> [Target: CGRect]) {
         value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
-/// Keep one reference in the journal environment. Only the active row observes each pan sample.
+extension View {
+    fileprivate func trackBounds<Target: Hashable>(_ target: Target) -> some View {
+        background {
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: SwipeBounds<Target>.self, value: [target: geo.frame(in: .named("journalSwipe"))])
+            }
+        }
+    }
+
+    func swipeRegion(_ target: JournalTarget) -> some View { trackBounds(target) }
+
+    func journalPaging(slide: JournalSlide, day: Date) -> some View {
+        modifier(JournalPaging(slide: slide, day: day))
+    }
+}
+
+private struct JournalPaging: ViewModifier {
+    @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var regions: [JournalTarget: CGRect] = [:]
+    @State private var target: JournalTarget?
+    let slide: JournalSlide
+    let day: Date
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: "journalSwipe")
+            .onPreferenceChange(SwipeBounds<JournalTarget>.self) { regions = $0 }
+            .contentShape(Rectangle())
+            .gesture(HorizontalPan(moved: move))
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting || phase == .decelerating { cancel() }
+            }
+            .onChange(of: day) { _, value in
+                if slide.source != value { cancel() }
+            }
+            .onDisappear { cancel() }
+    }
+
+    private func cancel() {
+        target = nil
+        if slide.settling || slide.step != 0 { slide.reset() }
+    }
+
+    private func move(_ phase: UIGestureRecognizer.State, _ start: CGPoint, _ dx: CGFloat) {
+        if phase == .began {
+            slide.finishLanding(in: state, interrupted: true)
+            target = JournalTarget.hit(start, bounds: regions)
+        }
+        guard let target else { return }
+        let step = target.dayOffset(for: dx)
+        let drag: JournalPageDrag
+        if phase == .began || phase == .changed {
+            drag = .moving(step: step, translation: dx)
+        } else {
+            self.target = nil
+            drag = .finish(step: phase == .ended && abs(dx) >= 46 ? step : 0)
+        }
+        slide.move(drag, from: state.day, state: state, reduceMotion: reduce)
+    }
+}
+
+/// Only search and category results use swipe actions. Only the active row observes each pan sample.
 @MainActor @Observable
 final class RowReveal {
     static let diameter: CGFloat = 44
@@ -255,39 +299,13 @@ private struct RowActions {
 
 extension EnvironmentValues {
     @Entry fileprivate var rowActions = RowActions()
-    @Entry fileprivate var trackJournalRows = true
-}
-
-private struct SwipeRegion: View {
-    @Environment(\.trackJournalRows) private var tracking
-    let target: JournalTarget
-    var body: some View {
-        // During a page drag neither list can start a deletion. Avoid publishing
-        // a dictionary of moving hit rectangles on every frame.
-        if tracking {
-            GeometryReader { geo in
-                Color.clear.preference(
-                    key: JournalBounds.self, value: [target: geo.frame(in: .named("journalSwipe"))])
-            }
-        }
-    }
 }
 
 extension View {
-    func swipeRegion(_ target: JournalTarget) -> some View {
-        background { SwipeRegion(target: target) }
-    }
+    func swipeToDeleteRow(_ id: UUID) -> some View { modifier(RecordRow(id: id)).trackBounds(id) }
 
-    func deletableRow(_ id: UUID) -> some View { modifier(RecordRow(id: id)) }
-
-    func journalSwipes(rows: [UUID] = [], remove: @escaping (UUID) -> Void) -> some View {
-        modifier(JournalSwipes(slide: nil, day: nil, rows: rows, remove: remove))
-    }
-
-    func journalPaging(
-        slide: JournalSlide, day: Date, rows: [UUID], remove: @escaping (UUID) -> Void
-    ) -> some View {
-        modifier(JournalSwipes(slide: slide, day: day, rows: rows, remove: remove))
+    func billListSwipes(rows: [UUID], remove: @escaping (UUID) -> Void) -> some View {
+        modifier(BillListSwipes(rows: rows, remove: remove))
     }
 }
 
@@ -331,14 +349,11 @@ private struct RecordRow: ViewModifier {
     }
 }
 
-private struct JournalSwipes: ViewModifier {
-    @Environment(AppState.self) private var state
+private struct BillListSwipes: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var regions: [JournalTarget: CGRect] = [:]
-    @State private var target: JournalTarget?
+    @State private var regions: [UUID: CGRect] = [:]
+    @State private var dragging = false
     @State private var reveal = RowReveal()
-    let slide: JournalSlide?
-    let day: Date?
     let rows: [UUID]
     let remove: (UUID) -> Void
     private var animation: Animation? { reduce ? nil : .snappy(duration: 0.2) }
@@ -355,44 +370,32 @@ private struct JournalSwipes: ViewModifier {
                     })
             )
             .coordinateSpace(name: "journalSwipe")
-            .onPreferenceChange(JournalBounds.self) { frames in
+            .onPreferenceChange(SwipeBounds<UUID>.self) { frames in
                 let previousFrames = regions
                 regions = frames
                 guard let openID = reveal.id else { return }
-                guard let frame = frames[.row(openID)] else {
+                guard let frame = frames[openID] else {
                     close()
                     return
                 }
-                if target == nil, let old = previousFrames[.row(openID)], abs(frame.minY - old.minY) > 1 {
+                if !dragging, let old = previousFrames[openID], abs(frame.minY - old.minY) > 1 {
                     close()
                 }
             }
             .contentShape(Rectangle())
             .gesture(HorizontalPan(moved: move))
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting || phase == .decelerating { cancel() }
-            }
-            .onChange(of: day) { _, value in
-                if slide?.source != value { cancel() }
+                if phase == .interacting || phase == .decelerating { close() }
             }
             .onChange(of: rows) { _, _ in
                 if reveal.id != nil { close() }
             }
-            .onDisappear { cancel() }
+            .onDisappear { close() }
     }
 
     private func close() {
         reveal.close()
-        target = nil
-    }
-
-    private func cancel() {
-        close()
-        if let slide, slide.settling || slide.step != 0 { slide.reset() }
-    }
-
-    private func pageDrag(_ drag: JournalPageDrag) {
-        slide?.move(drag, from: state.day, state: state, reduceMotion: reduce)
+        dragging = false
     }
 
     private func delete(_ id: UUID) {
@@ -403,39 +406,28 @@ private struct JournalSwipes: ViewModifier {
     private func move(_ phase: UIGestureRecognizer.State, _ start: CGPoint, _ dx: CGFloat) {
         switch phase {
         case .began:
-            let landing = slide?.dayStep != 0 && slide?.settling == true
-            slide?.finishLanding(in: state, interrupted: true)
-            var hit = JournalTarget.hit(start, bounds: regions, trailingOnly: slide != nil)
-            if landing, case .row = hit { hit = .day }
-            target = hit
-            // A row owns only leftward pans on day pages. Other lists use right swipes to close.
-            if case .row(let id) = hit, slide == nil || dx < 0 {
-                reveal.begin(id, dx: dx)
-            } else {
-                reveal.close()
-                pageDrag(.moving(step: hit.dayOffset(for: dx), translation: dx))
+            guard
+                let row = regions.first(where: { _, frame in
+                    frame.insetBy(dx: 0, dy: min(9, max(0, (frame.height - 44) / 2))).contains(start)
+                })
+            else {
+                close()
+                return
             }
+            dragging = true
+            reveal.begin(row.key, dx: dx)
         case .changed:
-            if let openID = reveal.id, target == .row(openID) {
-                reveal.move(dx)
-            } else if let target {
-                pageDrag(.moving(step: target.dayOffset(for: dx), translation: dx))
-            }
+            if dragging { reveal.move(dx) }
         case .ended:
-            guard let target else { return }
-            self.target = nil
-            if let id = reveal.id, target == .row(id) {
-                let threshold = min(225, max(116, (regions[target]?.width ?? 360) * 0.48))
-                if -dx >= threshold {
-                    delete(id)
-                } else {
-                    withAnimation(animation) { reveal.settle(dx) }
-                }
+            guard dragging, let id = reveal.id else { return }
+            dragging = false
+            let threshold = min(225, max(116, (regions[id]?.width ?? 360) * 0.48))
+            if -dx >= threshold {
+                delete(id)
             } else {
-                pageDrag(.finish(step: abs(dx) >= 46 ? target.dayOffset(for: dx) : 0))
+                withAnimation(animation) { reveal.settle(dx) }
             }
         default:
-            if target != nil && reveal.id == nil { pageDrag(.finish(step: 0)) }
             withAnimation(animation) { close() }
         }
     }
@@ -446,27 +438,35 @@ struct UndoRecordBanner: View {
     @Environment(AppState.self) private var state
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var failure: String?
 
     var body: some View {
         Group {
             if let message = state.recordUndo.message {
-                HStack(spacing: 16) {
+                let layout =
+                    textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
                     Text(message).font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
                     Button {
                         do {
                             try state.recordUndo.undo(in: context)
                         } catch { failure = error.localizedDescription }
                     } label: {
                         Label("撤销", systemImage: "arrow.uturn.backward").font(.subheadline.bold())
-                            .frame(minHeight: 46).contentShape(Rectangle())
+                            .frame(minHeight: 46).padding(.top, 8).contentShape(Rectangle())
                     }.foregroundStyle(palette.panel).accessibilityLabel("撤销")
                 }
                 .foregroundStyle(palette.panel)
-                .padding(.horizontal, 20)
-                .background(Ink.main, in: Capsule())
+                .padding(.horizontal, 22)
+                .frame(maxWidth: 308)
+                .background(Ink.main, in: RoundedRectangle(cornerRadius: 27))
                 .shadow(color: .black.opacity(0.13), radius: 7, y: 3)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 18).padding(.bottom, 10)
                 .transition(.opacity)
             }
         }

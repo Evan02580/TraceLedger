@@ -106,37 +106,30 @@ final class JournalWeekTests: XCTestCase {
         XCTAssertEqual(reveal.width(for: second), 0)
     }
 
-    func testHeadingTakesPriorityOverRowsScrolledUnderIt() {
-        let row = JournalTarget.row(UUID())
+    func testHeadingTakesPriorityOverWeekScrolledUnderIt() {
         let bounds: [JournalTarget: CGRect] = [
             .heading: CGRect(x: 0, y: 0, width: 390, height: 56),
-            .week: CGRect(x: 18, y: -100, width: 354, height: 64),
-            row: CGRect(x: 18, y: 10, width: 354, height: 80),
+            .week: CGRect(x: 18, y: 10, width: 354, height: 64),
         ]
         let heading = JournalTarget.hit(CGPoint(x: 330, y: 28), bounds: bounds)
         XCTAssertEqual(heading, .heading)
         XCTAssertEqual(heading.dayOffset(for: -100), 7)
-        XCTAssertEqual(JournalTarget.hit(CGPoint(x: 330, y: 68), bounds: bounds), row)
+        let week = JournalTarget.hit(CGPoint(x: 330, y: 68), bounds: bounds)
+        XCTAssertEqual(week, .week)
+        XCTAssertEqual(week.dayOffset(for: 100), -7)
     }
 
-    func testOnlyRightThirdAndMiddleOfRowCanStartDeleteOnDayPages() {
-        let row = JournalTarget.row(UUID())
-        for width: CGFloat in [280, 360, 680] {
-            let frame = CGRect(x: 18, y: 210, width: width, height: 80)
-            let bounds = [row: frame]
-            let edge = frame.minX + width * 2 / 3
-            let left = CGPoint(x: edge - 0.01, y: frame.midY)
-            let right = CGPoint(x: edge, y: frame.midY)
-            XCTAssertEqual(JournalTarget.hit(left, bounds: bounds), .day)
-            XCTAssertEqual(JournalTarget.hit(left, bounds: bounds).dayOffset(for: -160), 1)
-            XCTAssertEqual(JournalTarget.hit(right, bounds: bounds), row)
-            XCTAssertEqual(JournalTarget.hit(CGPoint(x: 18 + width * 0.70, y: frame.midY), bounds: bounds), row)
-            XCTAssertEqual(JournalTarget.hit(right, bounds: bounds).dayOffset(for: 90), -1)
-            for offset in [-23.0, 23.0] {
-                let nearDivider = CGPoint(x: frame.maxX - 4, y: frame.midY + offset)
-                XCTAssertEqual(JournalTarget.hit(nearDivider, bounds: bounds), .day)
-            }
-            XCTAssertEqual(JournalTarget.hit(left, bounds: bounds, trailingOnly: false), row)
+    func testEntireListPagesInBothDirections() {
+        let bounds: [JournalTarget: CGRect] = [
+            .heading: CGRect(x: 0, y: 0, width: 390, height: 56),
+            .week: CGRect(x: 18, y: 56, width: 354, height: 64),
+        ]
+        for x: CGFloat in [18, 195, 254, 370] {
+            let target = JournalTarget.hit(CGPoint(x: x, y: 250), bounds: bounds)
+            XCTAssertEqual(target, .day)
+            XCTAssertEqual(target.dayOffset(for: -160), 1)
+            XCTAssertEqual(target.dayOffset(for: 0), 0)
+            XCTAssertEqual(target.dayOffset(for: 90), -1)
         }
     }
 

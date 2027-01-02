@@ -76,9 +76,6 @@ struct Daybook: View {
                 }
             }
         }
-        .journalPaging(slide: slide, day: day, rows: visible.map(\.id)) { id in
-            if let bill = visible.first(where: { $0.id == id }) { state.deleteRecord(bill) }
-        }
         .onChange(of: state.day) { _, _ in filter = nil }
         .onChange(of: items.isEmpty) { _, empty in
             if empty { filter = nil }
@@ -321,7 +318,7 @@ struct BillList: View {
     var open: ((Bill) -> Void)?
     var body: some View {
         if grouped {
-            list.journalSwipes(rows: items.map(\.id)) { id in
+            list.billListSwipes(rows: items.map(\.id)) { id in
                 if let bill = items.first(where: { $0.id == id }) { state.deleteRecord(bill) }
             }
         } else {
@@ -343,18 +340,28 @@ struct BillList: View {
 
     private var rows: some View {
         ForEach(items) { bill in
-            Button {
-                if let open { open(bill) } else { state.open(.edit(bill)) }
-            } label: {
-                BillRow(bill: bill, showDate: showDate)
-            }.buttonStyle(Press())
-                .accessibilityLabel(Text(spokenDescription(bill)))
-                .accessibilityHint("编辑账单")
-                .overlay(alignment: .bottom) {
-                    if bill.id != items.last?.id {
-                        Divider().padding(.leading, 51)
-                    }
-                }.deletableRow(bill.id).swipeRegion(.row(bill.id))
+            let label = BillRow(bill: bill, showDate: showDate)
+            let spoken = Text(spokenDescription(bill))
+            Group {
+                if grouped {
+                    Button {
+                        if let open { open(bill) } else { state.open(.edit(bill)) }
+                    } label: {
+                        label
+                    }.buttonStyle(Press())
+                        .accessibilityLabel(spoken).accessibilityHint("编辑账单")
+                        .swipeToDeleteRow(bill.id)
+                } else {
+                    RecordMenuButton(open: { state.open(.edit(bill)) }, remove: { state.deleteRecord(bill) }) {
+                        label
+                    }.accessibilityLabel(spoken).accessibilityHint("轻点编辑，长按删除")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if bill.id != items.last?.id {
+                    Divider().padding(.leading, 51)
+                }
+            }
         }
     }
 

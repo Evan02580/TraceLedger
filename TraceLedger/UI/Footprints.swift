@@ -4,7 +4,6 @@ import SwiftUI
 
 struct Footprints: View {
     @Environment(AppState.self) private var state
-    @Environment(\.modelContext) private var context
     @Query private var nearbyDays: [Visit]
     @State private var expanded = false
     @State private var slide = JournalSlide()
@@ -47,12 +46,6 @@ struct Footprints: View {
             }.frame(minHeight: 44).padding(.top, 8)
             SlidingJournalRows(slide: slide, day: day) { date, isCurrent in
                 VisitDayRows(timeline: isCurrent ? timeline : VisitTimeline(nearbyDays, on: date))
-            }
-        }
-        .journalPaging(slide: slide, day: day, rows: items.map(\.id)) { id in
-            guard let visit = items.first(where: { $0.id == id }) else { return }
-            do { try state.recordUndo.delete(visit, in: context) } catch {
-                state.show(error.localizedDescription)
             }
         }
         .sheet(isPresented: $expanded) {
@@ -287,6 +280,7 @@ private struct PinBadge: View {
 private struct VisitRow: View {
     @Environment(\.ledgerPalette) private var palette
     @Environment(AppState.self) private var state
+    @Environment(\.modelContext) private var context
     let visit: Visit
     let number: Int?
     let first: Bool
@@ -297,9 +291,14 @@ private struct VisitRow: View {
         let title = visit.place.displayName
         let detail = visit.bill?.product ?? visit.recordingSummary
         let text = (number.map { "标记 \($0)，" } ?? "") + time + "，" + title + "，" + detail
-        Button {
-            state.open(.visit(visit.id))
-        } label: {
+        RecordMenuButton(
+            open: { state.open(.visit(visit.id)) },
+            remove: {
+                do { try state.recordUndo.delete(visit, in: context) } catch {
+                    state.show(error.localizedDescription)
+                }
+            }
+        ) {
             HStack(spacing: 12) {
                 Text(time).font(.subheadline.weight(.semibold)).monospacedDigit().layoutPriority(1)
                 VStack(alignment: .leading, spacing: 5) {
@@ -310,16 +309,14 @@ private struct VisitRow: View {
             }
             .lineLimit(1).truncationMode(.tail)
             .padding(.vertical, 11).frame(minHeight: 66)
-            .contentShape(Rectangle())
-        }.buttonStyle(Press())
-            .accessibilityLabel(text)
-            .deletableRow(visit.id)
             .padding(.leading, 42)
             .overlay(alignment: .leading) { rail }
-            .swipeRegion(.row(visit.id))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(text)
+        .accessibilityHint("轻点查看位置详情，长按删除")
     }
 
-    // A delete drag moves the text, leaving the timeline aligned with the rows above and below.
     private var rail: some View {
         let color = visit.bill != nil ? palette.accent : palette.visitAccent
         return VStack(spacing: 0) {
@@ -334,7 +331,6 @@ private struct VisitRow: View {
                 .background(color.opacity(0.11), in: Circle())
             Rectangle().fill(last ? Color.clear : Ink.line).frame(width: 2)
         }.frame(width: 42, alignment: .leading)
-            .contentShape(Rectangle()).onTapGesture { state.open(.visit(visit.id)) }
             .accessibilityHidden(true)
     }
 }

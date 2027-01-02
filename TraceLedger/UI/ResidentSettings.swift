@@ -66,6 +66,7 @@ struct ResidentSettings: View {
             Section {
                 ForEach(locations.residentPlaces) { place in
                     row(place)
+                        .moveDisabled(locations.residentPlaces.count < 2)
                         .swipeActions(allowsFullSwipe: false) {
                             deleteButton(Deletion(id: place.id, name: place.name))
                         }
@@ -131,9 +132,12 @@ struct ResidentSettings: View {
 
     private func row(_ place: ResidentPlace) -> some View {
         let radius = "半径 \(Int(place.radius)) 米"
-        return Button {
-            state.open(.resident(place))
-        } label: {
+        return RecordMenuButton(
+            showsEdit: true, open: { state.open(.resident(place)) },
+            remove: {
+                deletion = Deletion(id: place.id, name: place.name)
+            }
+        ) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -148,13 +152,9 @@ struct ResidentSettings: View {
                 if !mode.isEditing { chevron }
             }.frame(minHeight: 46).contentShape(Rectangle())
         }
-        .buttonStyle(Press()).disabled(mode.isEditing)
         .accessibilityLabel(place.name + "，" + radius + "，" + place.center.pair)
-        .accessibilityHint("轻点编辑，左滑删除")
-        .contextMenu {
-            Button("编辑", systemImage: "pencil") { state.open(.resident(place)) }
-            deleteButton(Deletion(id: place.id, name: place.name))
-        }
+        .accessibilityHint("轻点编辑，长按可编辑或删除，按住拖动可排序")
+        .disabled(mode.isEditing)
     }
 
     private var chevron: some View {

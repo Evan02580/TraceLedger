@@ -22,6 +22,7 @@ struct JournalPage<Actions: View, Content: View>: View {
                 }.screenMargins(top: 0)
             }
         }
+        .journalPaging(slide: slide, day: day)
     }
 }
 

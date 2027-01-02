@@ -162,6 +162,12 @@ final class AppState {
                     tab = .settings
                     settingsPage = .residents
                 }
+                if flags.contains("-residentMenuTest") {
+                    for (index, name) in ["Garden", "Studio", "Library"].enumerated() {
+                        let point = Point(lng: 117.1 + Double(index) / 100, lat: 39.1)
+                        locations?.saveResident(ResidentPlace(name: name, center: point, radius: 100))
+                    }
+                }
                 if flags.contains("-manual") { open(.manual) }
                 if flags.contains("-cover") { open(.cover) }
                 if flags.contains("-import") || flags.contains("-previewImport") {

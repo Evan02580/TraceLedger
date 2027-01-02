@@ -47,61 +47,63 @@ final class JournalSwipeTests: XCTestCase {
         add(image)
     }
 
-    private func checkShortSwipeAndDelete(
-        _ row: XCUIElement, screenshot name: String, file: StaticString = #filePath, line: UInt = #line
-    ) {
-        let closed = row.frame
-        let delete = app.buttons["删除"].firstMatch
-        let undo = app.buttons["撤销"].firstMatch
-        drag(row, from: 0.70, to: 0.46)
-        XCTAssertTrue(delete.waitForExistence(timeout: 3), file: file, line: line)
-        XCTAssertTrue(delete.isHittable, file: file, line: line)
-        let button = delete.frame
-        screenshot(name)
-        XCTAssertEqual(button.width, 44, accuracy: 1, file: file, line: line)
-        XCTAssertEqual(button.height, 44, accuracy: 1, file: file, line: line)
-        XCTAssertEqual(button.midY, closed.midY, accuracy: 1, file: file, line: line)
-        // SwiftUI may clip the leading edge of a translated row. Only its trailing edge borders the button.
-        XCTAssertEqual(button.minX - row.frame.maxX, 16, accuracy: 1, file: file, line: line)
-        drag(row, from: 0.38, to: 0.78)
-        XCTAssertTrue(delete.waitForNonExistence(timeout: 3), file: file, line: line)
-        XCTAssertFalse(undo.exists, file: file, line: line)
-        assertDay(-1, line: line)
-        app.buttons["今天"].firstMatch.tap()
-        assertDay(0, line: line)
-        XCTAssertTrue(row.waitForExistence(timeout: 3), file: file, line: line)
-        XCTAssertTrue(row.isHittable, file: file, line: line)
-        XCTAssertEqual(row.frame.maxX, closed.maxX, accuracy: 1, file: file, line: line)
-
-        drag(row, from: 0.90, to: 0.66)
-        XCTAssertTrue(delete.waitForExistence(timeout: 3), file: file, line: line)
-        XCTAssertTrue(delete.isHittable, file: file, line: line)
-        delete.tap()
+    private func assertNoDeleteAction(line: UInt = #line) {
+        XCTAssertFalse(app.buttons["删除"].exists, line: line)
+        XCTAssertFalse(app.menuItems["删除"].exists, line: line)
     }
 
-    func testBillSlideAndRestore() {
+    private func deleteByLongPress(
+        _ row: XCUIElement, at x: CGFloat = 0.5, screenshot name: String? = nil, line: UInt = #line
+    ) -> XCUIElement {
+        row.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).press(forDuration: 1)
+        let action = app.menuItems["删除"].firstMatch
+        XCTAssertTrue(action.wait(for: \.isHittable, toEqual: true, timeout: 3), line: line)
+        XCTAssertFalse(app.navigationBars["编辑账单"].exists, line: line)
+        XCTAssertFalse(app.navigationBars["位置详情"].exists, line: line)
+        XCTAssertLessThan(action.frame.width, 125, line: line)
+        XCTAssertTrue(action.frame.maxY <= row.frame.minY || action.frame.minY >= row.frame.maxY, line: line)
+        if let name { screenshot(name) }
+        action.tap()
+        let undo = app.buttons["撤销"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 3), line: line)
+        XCTAssertGreaterThanOrEqual(undo.frame.height, 44, line: line)
+        XCTAssertGreaterThan(undo.frame.midX, app.frame.midX, line: line)
+        XCTAssertFalse(app.alerts.firstMatch.exists, line: line)
+        XCTAssertFalse(row.exists, line: line)
+        return undo
+    }
+
+    func testBillLongPressDeleteUndoAndExpiry() {
         app.launch()
         let first = match("盒马鲜生")
         XCTAssertTrue(first.waitForExistence(timeout: 4))
         let second = match("Manner Coffee")
         XCTAssertTrue(second.exists)
         XCTAssertEqual(first.frame.height, second.frame.height, accuracy: 1)
-        checkShortSwipeAndDelete(first, screenshot: "左滑删除")
-        let undo = app.buttons["撤销"].firstMatch
-        XCTAssertTrue(undo.waitForExistence(timeout: 3))
-        XCTAssertFalse(first.exists)
+        let undo = deleteByLongPress(first, screenshot: "账单长按删除")
         XCTAssertTrue(second.exists)
-        XCTAssertTrue(app.alerts.count == 0)
         screenshot("账单撤销")
         undo.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 3))
-        XCTAssertFalse(undo.exists)
-        drag(first, from: 0.92, to: 0.12)
-        XCTAssertTrue(undo.waitForExistence(timeout: 3))
-        XCTAssertFalse(first.exists)
-        XCTAssertTrue(undo.waitForNonExistence(timeout: 7))
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
+        let nextUndo = deleteByLongPress(first, at: 0.92)
+        XCTAssertTrue(nextUndo.waitForNonExistence(timeout: 7))
         XCTAssertFalse(first.exists)
         XCTAssertTrue(second.exists)
+    }
+
+    func testDismissMenuKeepsBillAndAllowsNormalTap() {
+        app.launch()
+        let row = match("盒马鲜生")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1)
+        let action = app.menuItems["删除"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 3))
+        app.staticTexts["账单明细"].firstMatch.tap()
+        XCTAssertTrue(action.waitForNonExistence(timeout: 3))
+        assertDay(0)
+        row.tap()
+        XCTAssertTrue(app.navigationBars["编辑账单"].waitForExistence(timeout: 4))
     }
 
     func testDeleteFromVisitDetailAndUndo() {
@@ -126,26 +128,15 @@ final class JournalSwipeTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 4))
     }
 
-    func testVisitSlideAndRestore() {
+    func testVisitLongPressDeleteAndRestoreBillLink() {
         app.launchArguments.append("-map")
         app.launch()
         let first = match("盒马鲜生")
         XCTAssertTrue(first.waitForExistence(timeout: 6))
         XCTAssertTrue(first.label.contains("标记 7"))
         XCTAssertEqual(first.frame.height, match("定时记录").frame.height, accuracy: 1)
-        checkShortSwipeAndDelete(first, screenshot: "位置左滑")
-        let undo = app.buttons["撤销"].firstMatch
-        XCTAssertTrue(undo.waitForExistence(timeout: 3))
-        XCTAssertFalse(first.exists)
-        XCTAssertTrue(app.alerts.count == 0)
+        let undo = deleteByLongPress(first, at: 0.04, screenshot: "位置长按删除")
         screenshot("位置撤销")
-        undo.tap()
-        XCTAssertTrue(first.waitForExistence(timeout: 4))
-        XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
-        drag(first, from: 0.90, to: 0.12)
-        XCTAssertTrue(undo.waitForExistence(timeout: 3))
-        XCTAssertFalse(first.exists)
-        XCTAssertEqual(app.alerts.count, 0)
         undo.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 4))
         XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
@@ -285,16 +276,28 @@ final class JournalSwipeTests: XCTestCase {
         XCTAssertFalse(weekday(-35).exists)
     }
 
-    func testLongLeftSwipesInsideFirstTwoThirdsChangeDayWithoutDeleting() {
+    func testRowSwipesOnlyChangeDayAcrossEntireWidth() {
         app.launch()
         for tab in ["账本", "足迹"] {
             app.buttons[tab].firstMatch.tap()
             let row = match("盒马鲜生")
             XCTAssertTrue(row.waitForExistence(timeout: 5))
-            drag(row, from: 0.59, to: 0.04)
-            assertDay(1)
-            XCTAssertFalse(app.buttons["删除"].exists)
-            drag(app, from: 0.18, to: 0.79, y: 0.34)
+            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5))
+            start.press(forDuration: 0.055, thenDragTo: start.withOffset(CGVector(dx: -36, dy: 0)))
+            assertDay(0)
+            assertNoDeleteAction()
+            XCTAssertTrue(row.isHittable)
+            for (x, endX): (CGFloat, CGFloat) in [(0.90, 0.66), (0.92, 0.12), (0.59, 0.04)] {
+                drag(row, from: x, to: endX)
+                assertDay(1)
+                assertNoDeleteAction()
+                drag(app, from: 0.18, to: 0.79, y: 0.34)
+                assertDay(0)
+                XCTAssertTrue(row.waitForExistence(timeout: 4))
+            }
+            drag(row, from: 0.70, to: 0.95)
+            assertDay(-1)
+            app.buttons["今天"].firstMatch.tap()
             assertDay(0)
             XCTAssertTrue(row.waitForExistence(timeout: 4))
         }

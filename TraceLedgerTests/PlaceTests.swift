@@ -49,6 +49,20 @@ final class PlaceTests: XCTestCase {
         }
     }
 
+    func testCampusQualifierRequiresTheSameSchoolAndWholeBuildingName() {
+        let preset = "晨光大学西区公寓"
+        XCTAssertTrue(PlaceMatcher.sameBuilding(preset, "晨光大学（东湖校区）西区公寓"))
+        XCTAssertTrue(PlaceMatcher.sameBuilding("晨光大学9号楼", "晨光大学东湖校区9栋"))
+        for other in [
+            "晨光大学东湖校区西区公寓水房", "晨光大学东湖校区东区公寓", "星河大学东湖校区西区公寓",
+            "西区公寓快递柜", "晨光大学东湖分部西区公寓",
+        ] {
+            XCTAssertFalse(PlaceMatcher.sameBuilding(preset, other), other)
+        }
+        XCTAssertFalse(PlaceMatcher.sameBuilding("晨光大学南湖校区西区公寓", "晨光大学东湖校区西区公寓"))
+        XCTAssertFalse(PlaceMatcher.sameBuilding("晨光大学9号楼", "晨光大学东湖校区19栋"))
+    }
+
     func testMercantileSearchUsesSampleAndAddress() async throws {
         let device = Point(lng: 117.12, lat: 39.12)
         let data = Data(

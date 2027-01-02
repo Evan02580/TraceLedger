@@ -213,9 +213,18 @@ struct ServiceClient {
     func lookup(_ query: NearbyQuery, key: String) async throws -> MapResponse {
         let request = URLRequest(
             url: try query.url(key: key), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 7)
-        let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw LedgerError.network }
-        let decoded = try JSONDecoder().decode(MapResponse.self, from: data)
+        func fetch() async throws -> MapResponse {
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw LedgerError.network }
+            return try JSONDecoder().decode(MapResponse.self, from: data)
+        }
+        var decoded = try await fetch()
+        // Sequential POI searches can hit the account's per-second limit.
+        // Retry only that request, within the shortcut's existing time budget.
+        if decoded.status != "1", decoded.infocode == "10021" {
+            try await Task.sleep(for: .seconds(1))
+            decoded = try await fetch()
+        }
         if decoded.status != "1" {
             if decoded.infocode == "10021" { throw LedgerError.model("高德请求频繁，请稍后再试。") }
             if ["10001", "10003", "10009", "10012"].contains(decoded.infocode ?? "") {

@@ -1,9 +1,11 @@
 import Foundation
 import XCTest
+import os
 
 @testable import TraceLedger
 
 private final class ServiceCheckStub: URLProtocol {
+    static let rateLimitAttempts = OSAllocatedUnfairLock(initialState: 0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -31,6 +33,15 @@ private final class ServiceCheckStub: URLProtocol {
             XCTAssertEqual(query?.first { $0.name == "location" }?.value, "116.397428,39.909230")
             switch query?.first(where: { $0.name == "key" })?.value {
             case "valid": reply = #"{"status":"1","pois":[]}"#
+            case "limited-once":
+                let attempt = Self.rateLimitAttempts.withLock { count in
+                    count += 1
+                    return count
+                }
+                reply =
+                    attempt == 1
+                    ? #"{"status":"0","infocode":"10021"}"#
+                    : #"{"status":"1","pois":[{"name":"图书馆","distance":60}]}"#
             case "missing-pois": reply = #"{"status":"1"}"#
             case "invalid-secret": reply = #"{"status":"0","infocode":"10001","info":"invalid-secret"}"#
             case "offline-secret":
@@ -63,6 +74,14 @@ final class ServiceCheckTests: XCTestCase {
         let api = client()
         try await api.test(.deepSeek, key: " valid\n")
         try await api.test(.amap, key: "valid")
+    }
+
+    func testMapLookupRetriesTheRateLimitedQueryOnce() async throws {
+        ServiceCheckStub.rateLimitAttempts.withLock { $0 = 0 }
+        let query = NearbyQuery(center: Point(lng: 116.397428, lat: 39.90923), keyword: nil, radius: 200, limit: 1)
+        let result = try await client().lookup(query, key: "limited-once")
+        XCTAssertEqual(result.pois?.first?.name, "图书馆")
+        XCTAssertEqual(ServiceCheckStub.rateLimitAttempts.withLock { $0 }, 2)
     }
 
     func testLocalRecognitionAndHTTP200CannotMaskServiceFailures() async {

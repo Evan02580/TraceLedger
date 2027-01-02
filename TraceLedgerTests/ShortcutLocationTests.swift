@@ -77,6 +77,47 @@ final class ShortcutLocationTests: XCTestCase {
         }
     }
 
+    func testCampusPresetBeatsCloserAmenitiesAndKeepsEachShortcutFix() async throws {
+        let box = try Ledger.container(memory: true)
+        let context = box.mainContext
+        let locations = Locations(context: context, demo: false, storage: nil)
+        let preset = "晨光大学西区公寓"
+        locations.preferred = preset
+        let now = Date()
+        let manual = Place(
+            name: "晨光大学图书馆", observedAt: now.addingTimeInterval(-60), device: Point(lng: 117.12, lat: 39.118))
+        try Ledger.addVisit(manual, source: .manual, in: context)
+        let point = Point(lng: 117.12, lat: 39.12)
+        let next = Point(lng: 117.12, lat: 39.1202)
+        var requests = 0
+        let lookup: PlaceMatcher.Lookup = { query in
+            requests += 1
+            XCTAssertEqual(query.center, point.forAMap)
+            XCTAssertEqual(query.keyword, preset)
+            XCTAssertEqual(query.radius, 200)
+            let response = """
+                {"status":"1","pois":[
+                    {"name":"水房","location":"117.126428,39.121249","distance":"10"},
+                    {"name":"快递柜","location":"117.126428,39.121339","distance":"20"},
+                    {"name":"晨光大学东湖校区西区公寓","location":"117.126428,39.122438","distance":"142"}
+                ]}
+                """
+            return try JSONDecoder().decode(MapResponse.self, from: Data(response.utf8))
+        }
+        for (index, fix) in [point, next].enumerated() {
+            try await locations.recordShortcut(
+                CLLocation(latitude: fix.lat, longitude: fix.lng), name: "水房",
+                at: now.addingTimeInterval(Double(index) * 60), using: lookup)
+        }
+        let rows = try context.fetch(FetchDescriptor<Visit>(sortBy: [SortDescriptor(\Visit.observedAt)]))
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(rows.map(\.title), [manual.name, preset, preset])
+        XCTAssertEqual(rows.map(\.matchedPreset), [false, true, false])
+        XCTAssertEqual(rows.map(\.reusedName), [false, false, true])
+        XCTAssertEqual(rows.dropFirst().map(\.place.device), [point, next])
+        XCTAssertEqual(rows.dropFirst().map(\.place.amap), [point.forAMap, next.forAMap])
+    }
+
     func testFifteenHourlyFixesReuseFirstNameAndKeepOnlyEndpoints() async throws {
         let box = try Ledger.container(memory: true)
         let context = box.mainContext

@@ -154,7 +154,15 @@ enum PlaceMatcher {
         let expected = normalize(preference)
         // AMap's keyword search is fuzzy. A matching building suffix alone (or
         // no building suffix) is insufficient evidence of a preferred place.
-        guard !expected.isEmpty, target.contains(expected) else { return false }
+        guard !expected.isEmpty else { return false }
+        if !target.contains(expected) {
+            // AMap can insert the campus between a school and a building. Only
+            // accept the entire remaining name, never a facility inside it.
+            guard !expected.contains("校区"),
+                let match = target.wholeMatch(of: #/(.+?(?:大学|学院|学校|中学|小学)).+?校区(.+)/#),
+                match.1 + match.2 == expected
+            else { return false }
+        }
         let markers = expected.matches(of: #/\d+楼|[a-z](?:区|楼)/#)
         return markers.allSatisfy { m in
             target.range(of: "(?<![0-9a-z])" + m.0, options: .regularExpression) != nil

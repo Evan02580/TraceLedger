@@ -441,8 +441,21 @@ struct UndoRecordBanner: View {
     @Environment(AppState.self) private var state
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.horizontalSizeClass) private var widthClass
     @State private var failure: String?
+
+    @ViewBuilder private var surface: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .circular)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            Color.clear.glassEffect(.regular, in: shape)
+        } else {
+            shape.fill(palette.panel)
+                .overlay(shape.strokeBorder(Ink.line, lineWidth: 1))
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        }
+    }
 
     var body: some View {
         Group {
@@ -450,9 +463,10 @@ struct UndoRecordBanner: View {
                 let layout =
                     textSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
-                    : AnyLayout(HStackLayout(spacing: 12))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
                 layout {
                     Text(message).font(.subheadline.weight(.medium))
+                        .foregroundStyle(Ink.main)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 8)
                     Button {
@@ -461,15 +475,15 @@ struct UndoRecordBanner: View {
                         } catch { failure = error.localizedDescription }
                     } label: {
                         Label("撤销", systemImage: "arrow.uturn.backward").font(.subheadline.bold())
-                            .frame(minHeight: 46).padding(.top, 8).contentShape(Rectangle())
-                    }.foregroundStyle(palette.panel).accessibilityLabel("撤销")
+                            .foregroundStyle(Ink.red)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("撤销")
                 }
-                .foregroundStyle(palette.panel)
-                .padding(.horizontal, 22)
-                .frame(maxWidth: 308)
-                .background(Ink.main, in: RoundedRectangle(cornerRadius: 27))
-                .shadow(color: .black.opacity(0.13), radius: 7, y: 3)
-                .padding(.horizontal, 18).padding(.bottom, 10)
+                .padding(.horizontal, 20)
+                // The four-tab bar has a fixed width on iPad and follows the phone's side margins.
+                .frame(maxWidth: widthClass == .regular ? 336 : .infinity)
+                .background { surface }
+                .padding(.horizontal, 21).padding(.bottom, 10)
                 .transition(.opacity)
             }
         }

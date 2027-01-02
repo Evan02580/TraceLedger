@@ -76,8 +76,14 @@ final class JournalSwipeTests: XCTestCase {
         action.tap()
         let undo = app.buttons["撤销"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 3), line: line)
-        XCTAssertGreaterThanOrEqual(undo.frame.height, 44, line: line)
-        XCTAssertGreaterThan(undo.frame.midX, app.frame.midX, line: line)
+        let message = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH '已删除'")).firstMatch
+        XCTAssertTrue(message.exists, line: line)
+        let text = message.frame
+        let button = undo.frame
+        XCTAssertEqual(button.height, 44, accuracy: 1, line: line)
+        XCTAssertEqual(text.midY, button.midY, accuracy: 1, line: line)
+        XCTAssertLessThan(text.maxX, button.minX, line: line)
+        XCTAssertEqual(text.minX, app.frame.maxX - button.maxX, accuracy: 1, line: line)
         XCTAssertFalse(app.alerts.firstMatch.exists, line: line)
         XCTAssertFalse(row.exists, line: line)
         return undo

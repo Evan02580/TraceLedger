@@ -53,7 +53,7 @@ final class DateNavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["本年"].waitForExistence(timeout: 4))
         XCTAssertTrue(year.label.contains("\(currentYear - 1)年"))
         drag(at: y, right: false)
-        XCTAssertTrue(year.label.contains("\(currentYear)年"))
+        XCTAssertTrue(year.wait(for: \.label, toEqual: "\(currentYear)年", timeout: 3))
         year.tap()
         let prior = app.buttons["\(currentYear - 1)年"].firstMatch
         XCTAssertTrue(prior.waitForExistence(timeout: 4))
@@ -218,6 +218,57 @@ final class DateNavigationTests: XCTestCase {
         XCTAssertEqual(selector.label, current)
     }
 
+    func testRepeatedSwipesAtCurrentMonthAndYear() throws {
+        app.launchArguments.append("-report")
+        app.launch()
+        let calendar = Calendar(identifier: .gregorian)
+        let previous = try XCTUnwrap(calendar.date(byAdding: .month, value: -1, to: .now))
+        let priorMonth = "\(calendar.component(.month, from: previous))月"
+        let priorMonthLabel = "\(calendar.component(.year, from: previous))年" + priorMonth
+        let priorYear = "\(calendar.component(.year, from: .now) - 1)年"
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.36))
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.36))
+
+        func swipe(older: Bool) {
+            let start = older ? left : right
+            start.press(
+                forDuration: 0.04, thenDragTo: older ? right : left, withVelocity: .fast, thenHoldForDuration: 0)
+        }
+
+        func check(_ id: String, current: String, earlier: String, title: String) {
+            let header = app.buttons[id].firstMatch
+            XCTAssertTrue(header.waitForExistence(timeout: 5))
+            let original = header.label
+            let summary = app.staticTexts[current + "支出"].firstMatch
+            let x = summary.frame.minX
+            swipe(older: true)
+            if id == "reportMonth" {
+                // The demo has at least three recorded months, but only two years.
+                swipe(older: true)
+                swipe(older: false)
+                XCTAssertTrue(header.wait(for: \.label, toEqual: earlier, timeout: 3))
+            }
+            swipe(older: false)
+            XCTAssertTrue(header.wait(for: \.label, toEqual: original, timeout: 3))
+            XCTAssertFalse(app.buttons[current].exists)
+            XCTAssertEqual(summary.frame.minX, x, accuracy: 1)
+
+            // Push against the newest page and reverse without waiting between gestures.
+            swipe(older: false)
+            swipe(older: true)
+            XCTAssertTrue(header.wait(for: \.label, toEqual: earlier, timeout: 3))
+            XCTAssertEqual(app.staticTexts[title + "支出"].firstMatch.frame.minX, x, accuracy: 1)
+            XCTAssertFalse(summary.exists)
+            swipe(older: false)
+            XCTAssertTrue(header.wait(for: \.label, toEqual: original, timeout: 3))
+            XCTAssertEqual(summary.frame.minX, x, accuracy: 1)
+        }
+
+        check("reportMonth", current: "本月", earlier: priorMonthLabel, title: priorMonth)
+        app.buttons["年视图"].firstMatch.tap()
+        check("reportYear", current: "本年", earlier: priorYear, title: priorYear)
+    }
+
     func testReportMonthAndJournalDateAreIndependent() {
         app.launchArguments.append("-report")
         app.launch()
@@ -269,7 +320,7 @@ final class DateNavigationTests: XCTestCase {
         drag(at: y, right: false)
         let next = cal.date(byAdding: .day, value: -48, to: .now)!
         let expected = "\(cal.component(.year, from: next))年\(cal.component(.month, from: next))月"
-        XCTAssertTrue(selector.label.contains(expected))
+        XCTAssertTrue(selector.wait(for: \.label, toEqual: expected, timeout: 3))
     }
 
     func testSelectRecordedMonthThenReturn() {

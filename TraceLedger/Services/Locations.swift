@@ -132,9 +132,20 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    func current() async throws -> CLLocation {
+    // Only explicit, explained foreground actions may request permission. Even if the status
+    // changes during a shortcut, the default path can only use access that already exists.
+    func requestAccess() {
+        guard status == .notDetermined, UIApplication.shared.applicationState == .active else { return }
+        manager.requestWhenInUseAuthorization()
+    }
+
+    func current(requestAccessIfNeeded: Bool = false) async throws -> CLLocation {
         if demo { return CLLocation(latitude: 39.11300, longitude: 117.19510) }
-        guard status != .denied, status != .restricted else { throw LedgerError.denied }
+        guard
+            authorized
+                || (requestAccessIfNeeded && status == .notDetermined
+                    && UIApplication.shared.applicationState == .active)
+        else { throw LedgerError.denied }
         let id = UUID()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -145,10 +156,12 @@ final class Locations: NSObject, CLLocationManagerDelegate {
                     try? await Task.sleep(for: .seconds(20))
                     if !Task.isCancelled { self?.finishBestFix() }
                 }
-                if status == .notDetermined {
-                    manager.requestWhenInUseAuthorization()
-                } else {
+                if authorized {
                     manager.startUpdatingLocation()
+                } else if requestAccessIfNeeded && status == .notDetermined {
+                    requestAccess()
+                } else {
+                    finish(.failure(LedgerError.denied))
                 }
             }
         } onCancel: {
@@ -164,13 +177,13 @@ final class Locations: NSObject, CLLocationManagerDelegate {
         return { try await ServiceClient.live.lookup($0, key: key) }
     }
 
-    func capture(bill: Draft) async throws -> Place {
+    func capture(bill: Draft, requestAccessIfNeeded: Bool = false) async throws -> Place {
         // An automatic expense needs a matched merchant. Don't request GPS without a lookup service.
         let lookup = mapLookup
         guard demo || lookup != nil else {
             throw LedgerError.model("未配置高德地图，未自动添加地点。")
         }
-        let fix = try await current()
+        let fix = try await current(requestAccessIfNeeded: requestAccessIfNeeded)
         try Task.checkCancellation()
         return try await resolve(fix, bill: bill, using: lookup)
     }
@@ -308,6 +321,6 @@ final class Locations: NSObject, CLLocationManagerDelegate {
 private enum ShortcutLocationError: LocalizedError {
     case updateShortcut
     var errorDescription: String? {
-        "未收到当前位置。请从迹账的「设置 → 快捷指令配置」重新导入「迹账记录位置」，并先运行一次允许定位。"
+        "未收到当前位置。请从迹账的「设置 → 快捷指令」重新导入「迹账记录位置」，并先运行一次允许定位。"
     }
 }

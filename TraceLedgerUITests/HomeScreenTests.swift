@@ -11,6 +11,7 @@ final class HomeScreenTests: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
+        if app.buttons["跳过"].waitForExistence(timeout: 2) { app.buttons["跳过"].tap() }
         XCTAssertTrue(app.buttons["manual"].firstMatch.waitForExistence(timeout: 7))
     }
 

@@ -30,9 +30,9 @@
     </array>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>NSCameraUsageDescription</key>
-    <string>用于拍摄账单或小票。迹账在本机提取文字，不上传原图。</string>
+    <string>拍摄账单或小票，在本机提取文字。启用 DeepSeek 后，模型识别会发送账单文字、当前时间和提示词，不上传原图。</string>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>记录当前位置，或在记账时为附近的消费补充地点。迹账不会持续跟踪你的位置。</string>
+    <string>用于记录足迹、地图选点和为账单补充地点，不持续跟踪。启用高德地图后，附近查询会发送坐标，匹配商户时还会发送搜索词。</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIApplicationSceneManifest</key><dict>
       <key>UIApplicationSupportsMultipleScenes</key><false/>

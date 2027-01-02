@@ -68,7 +68,7 @@ final class ReceiptInputTests: XCTestCase {
         tap("取消")
         XCTAssertTrue(app.navigationBars["记一笔"].waitForNonExistence(timeout: 4))
         tap("设置")
-        tap("快捷指令配置")
+        tap("快捷指令")
         let toggle = app.switches["记账时补充地点"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.tap()

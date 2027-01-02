@@ -34,7 +34,7 @@ extension AppIntent {
 
 struct ScreenshotIntent: AppIntent {
     static let title: LocalizedStringResource = "从截图记账"
-    static let description = IntentDescription("识别付款截图。开启自动记账后，信息完整的账单会在后台保存。")
+    static let description = IntentDescription("识别付款截图。开启「快捷指令自动入账」后，信息完整的账单会在后台保存。")
     static var openAppWhenRun: Bool { false }
     @available(iOS 26.0, *) static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
     @Parameter(
@@ -50,7 +50,7 @@ struct ScreenshotIntent: AppIntent {
 
 struct ReceiptTextIntent: AppIntent {
     static let title: LocalizedStringResource = "从账单文字记账"
-    static let description = IntentDescription("识别账单文字。开启自动记账后，信息完整的账单会在后台保存。")
+    static let description = IntentDescription("识别账单文字。开启「快捷指令自动入账」后，信息完整的账单会在后台保存。")
     static var openAppWhenRun: Bool { false }
     @available(iOS 26.0, *) static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
     @Parameter(title: "账单文字", inputConnectionBehavior: .connectToPreviousIntentResult)

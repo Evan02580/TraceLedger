@@ -30,15 +30,7 @@ final class AppearanceUITests: XCTestCase {
     func testSettingsSectionsAndVersionFooter() {
         let app = launchSettings()
         let sections: [(String, [XCUIElement])] = [
-            (
-                "外部服务配置",
-                [
-                    app.secureTextFields["DeepSeek 密钥"].firstMatch,
-                    app.buttons["自定义提示词"].firstMatch,
-                    app.secureTextFields["高德地图 密钥"].firstMatch,
-                ]
-            ),
-            ("常驻点配置", [app.buttons["添加常驻点"].firstMatch]),
+            ("通知", ["成功记账通知", "待确认账单通知", "位置记录通知"].map { app.switches[$0].firstMatch }),
             (
                 "外观",
                 [
@@ -48,24 +40,35 @@ final class AppearanceUITests: XCTestCase {
                 ]
             ),
             (
-                "快捷指令配置",
+                "快捷指令",
                 [
                     app.buttons["一键导入截屏记账"].firstMatch,
                     app.buttons["导入记录位置"].firstMatch,
-                    app.switches["自动记账"].firstMatch,
+                    app.switches["快捷指令自动入账"].firstMatch,
                     app.switches["记账时补充地点"].firstMatch,
                 ]
             ),
+            ("常驻地点", [app.buttons["添加常驻点"].firstMatch]),
             (
-                "数据与记录",
+                "识别服务",
+                [
+                    app.secureTextFields["DeepSeek 密钥"].firstMatch,
+                    app.buttons["识别提示词"].firstMatch,
+                    app.secureTextFields["高德地图 密钥"].firstMatch,
+                ]
+            ),
+            (
+                "数据管理",
                 [
                     app.buttons["导入账单和位置"].firstMatch,
                     app.buttons["导出账单和位置"].firstMatch,
                     app.buttons["批量删除记录"].firstMatch,
                 ]
             ),
+            ("使用教程", [app.staticTexts["手动记一笔"].firstMatch]),
+            ("关于与隐私", ["隐私政策", "用户协议", "数据与权限说明", "第三方服务清单"].map { app.buttons[$0].firstMatch }),
         ]
-        let version = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+[.][0-9]+[.][0-9]+'"))
+        let version = app.staticTexts.matching(NSPredicate(format: "label MATCHES '迹账版本 [0-9]+[.][0-9]+[.][0-9]+'"))
             .firstMatch
         XCTAssertTrue(version.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["示例账本会在重启后重置。"].exists)
@@ -80,14 +83,24 @@ final class AppearanceUITests: XCTestCase {
             for row in rows { XCTAssertFalse(row.exists) }
         }
         XCTAssertGreaterThan(version.frame.minY, previousY)
-        let rowSpacing = app.buttons["常驻点配置"].frame.midY - app.buttons["外部服务配置"].frame.midY
+        let rowSpacing = app.buttons["识别服务"].frame.midY - app.buttons["常驻地点"].frame.midY
+        for (start, end) in [("外观", "快捷指令"), ("识别服务", "数据管理")] {
+            XCTAssertGreaterThan(app.buttons[end].frame.midY - app.buttons[start].frame.midY, rowSpacing + 10)
+        }
         attachScreen("设置首页")
 
         for (title, rows) in sections {
+            if title == "使用教程" {
+                app.buttons[title].firstMatch.tap()
+                XCTAssertTrue(rows[0].waitForExistence(timeout: 5))
+                app.buttons["关闭"].firstMatch.tap()
+                XCTAssertTrue(version.waitForExistence(timeout: 4))
+                continue
+            }
             openPage(title, in: app)
             for row in rows { XCTAssertTrue(row.exists) }
             XCTAssertFalse(version.exists)
-            if title == "数据与记录" {
+            if title == "数据管理" {
                 XCTAssertEqual(rowSpacing, rows[1].frame.midY - rows[0].frame.midY, accuracy: 1)
             }
             attachScreen(title)
@@ -100,8 +113,8 @@ final class AppearanceUITests: XCTestCase {
         let app = launchSettings()
         let root = app.staticTexts["设置"].firstMatch
         XCTAssertTrue(root.waitForExistence(timeout: 5))
-        openPage("快捷指令配置", in: app)
-        let detail = app.navigationBars["快捷指令配置"].firstMatch
+        openPage("快捷指令", in: app)
+        let detail = app.navigationBars["快捷指令"].firstMatch
         let back = detail.buttons.firstMatch
         let initialFrame = back.frame
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.52))
@@ -115,13 +128,13 @@ final class AppearanceUITests: XCTestCase {
             forDuration: 0.06, thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * 0.8, dy: 0)),
             withVelocity: .default, thenHoldForDuration: 0.1)
         XCTAssertTrue(root.waitForExistence(timeout: 4))
-        openPage("快捷指令配置", in: app)
+        openPage("快捷指令", in: app)
         app.buttons["账本"].firstMatch.tap()
         XCTAssertTrue(app.buttons["manual"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["设置"].firstMatch.tap()
         XCTAssertTrue(root.waitForExistence(timeout: 4))
         XCTAssertFalse(detail.exists)
-        XCTAssertTrue(app.buttons["外部服务配置"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["识别服务"].firstMatch.isHittable)
     }
 
     func testThemeSelectionSurvivesAppearanceAndTabChanges() {
@@ -153,9 +166,9 @@ final class AppearanceUITests: XCTestCase {
     }
 
     func testInfoPopoversLeaveSwitchesUnchanged() throws {
-        let app = launchSettings("快捷指令配置")
+        let app = launchSettings("快捷指令")
         for (title, prefix) in [
-            ("自动记账", "快捷指令在后台记账"),
+            ("快捷指令自动入账", "快捷指令在后台记账"),
             ("记账时补充地点", "识别账单时"),
         ] {
             let toggle = app.switches[title].firstMatch
@@ -170,8 +183,9 @@ final class AppearanceUITests: XCTestCase {
             XCTAssertEqual(info.frame.midY, toggle.frame.midY, accuracy: 1)
             info.tap()
             XCTAssertTrue(explanation.waitForExistence(timeout: 4))
-            if title == "自动记账" { attachScreen("开关说明") }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.15)).tap()
+            if title == "快捷指令自动入账" { attachScreen("开关说明") }
+            let outside = explanation.frame.midY < app.frame.midY ? 0.80 : 0.14
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: outside)).tap()
             XCTAssertTrue(explanation.waitForNonExistence(timeout: 4))
             XCTAssertEqual(toggle.value as? String, initial)
         }
@@ -221,7 +235,7 @@ final class AppearanceUITests: XCTestCase {
     }
 
     func testServiceKeyLinksAndCopyFeedback() {
-        let app = launchSettings("外部服务配置")
+        let app = launchSettings("识别服务")
         for (name, keyType, url) in [
             ("DeepSeek", "API Key", "https://platform.deepseek.com/api_keys"),
             ("高德地图", "Web 服务 Key", "https://console.amap.com/dev/key/app"),
@@ -238,12 +252,12 @@ final class AppearanceUITests: XCTestCase {
             if !copy.isHittable { app.swipeUp() }
             copy.tap()
             XCTAssertTrue(app.staticTexts["已复制 \(name) 密钥申请网址"].firstMatch.waitForExistence(timeout: 3))
-            XCTAssertTrue(app.navigationBars["外部服务配置"].exists)
+            XCTAssertTrue(app.navigationBars["识别服务"].exists)
         }
     }
 
     func testServiceHelpAndSecureFields() {
-        let app = launchSettings("外部服务配置")
+        let app = launchSettings("识别服务")
         let entries = [("DeepSeek", "deepseek-flash"), ("高德地图", "Web 服务密钥")]
         for (title, detail) in entries {
             let key = app.secureTextFields[title + " 密钥"].firstMatch
@@ -257,10 +271,10 @@ final class AppearanceUITests: XCTestCase {
             XCTAssertFalse(
                 app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", detail)).firstMatch.exists)
         }
-        let prompt = app.buttons["自定义提示词"].firstMatch
+        let prompt = app.buttons["识别提示词"].firstMatch
         XCTAssertLessThan(app.secureTextFields["DeepSeek 密钥"].frame.maxY, prompt.frame.midY)
         XCTAssertLessThan(prompt.frame.midY, app.secureTextFields["高德地图 密钥"].frame.minY)
-        XCTAssertFalse(app.buttons["常驻点配置"].exists)
+        XCTAssertFalse(app.buttons["常驻地点"].exists)
         XCTAssertFalse(app.buttons["优先匹配的地点"].exists)
         for (title, detail) in entries {
             let explanation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", detail)).firstMatch

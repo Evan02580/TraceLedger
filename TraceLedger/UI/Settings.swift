@@ -5,21 +5,35 @@ struct Settings: View {
     @Environment(AppState.self) private var state
     @Environment(\.ledgerPalette) private var palette
 
+    private func row(_ page: SettingsPage) -> some View {
+        NavigationRow(title: page.rawValue, symbol: page.symbol) { state.settingsPage = page }
+    }
+
     var body: some View {
         @Bindable var app = state
         VStack(spacing: 0) {
             Header("设置") { DemoTag() }.pageHeadingMargins()
             ScrollView {
-                SettingsGroup {
-                    ForEach(SettingsPage.allCases, id: \.self) { page in
-                        NavigationRow(title: page.rawValue, symbol: page.symbol) {
-                            state.settingsPage = page
-                        }
+                VStack(spacing: 18) {
+                    SettingsGroup {
+                        row(.notifications)
+                        row(.appearance)
+                    }
+                    SettingsGroup {
+                        row(.shortcuts)
+                        row(.residents)
+                        row(.services)
+                    }
+                    SettingsGroup {
+                        row(.records)
+                        TutorialRow()
+                        row(.about)
                     }
                 }.screenMargins(top: 18)
             }
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
                 Text(version).font(.footnote).foregroundStyle(Ink.sub).padding(.vertical, 16)
+                    .accessibilityLabel("迹账版本 \(version)")
             }
         }
         .background(palette.canvas.ignoresSafeArea())
@@ -38,8 +52,13 @@ private struct SettingsDetail: View {
 
     var body: some View {
         @Bindable var manager = locations
+        @Bindable var app = state
         Group {
             switch page {
+            case .notifications:
+                options { NotificationSettings() }
+            case .about:
+                options { AboutSettings() }
             case .residents:
                 ResidentSettings()
             case .services:
@@ -49,7 +68,9 @@ private struct SettingsDetail: View {
                     }
                     SettingsGroup(dividerInset: 0) {
                         ServicePanel(kind: .deepSeek)
-                        NavigationRow(title: "自定义提示词", symbol: "text.quote") { state.open(.prompts) }
+                        NavigationRow(title: "识别提示词", symbol: "text.quote", detail: "高级") {
+                            state.open(.prompts)
+                        }
                     }
                     SettingsGroup(dividerInset: 0) {
                         ServicePanel(kind: .amap)
@@ -74,11 +95,19 @@ private struct SettingsDetail: View {
                         ShortcutRow(kind: .location)
                     }
                     SettingsGroup {
-                        AutomaticRecordingToggle()
+                        SettingsToggle(
+                            title: "快捷指令自动入账", symbol: "bolt", isOn: $app.autoRecord,
+                            explanation:
+                                "快捷指令在后台记账。未写时间时用当前时间，相差满 3 天时先核对。过零点再打开迹账，会自动确认已核实的单笔消费。疑似重复、付款异常或信息不全的账单仍需手动确认。关闭后会打开表单供你核对。"
+                        )
                         SettingsToggle(
                             title: "记账时补充地点", symbol: "location", isOn: $manager.attach,
-                            explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。高德匹配到 500 米内的商户后，随账单保存位置。仅后台快捷指令发送位置通知。"
+                            explanation: "识别账单时，仅为 15 分钟内的餐饮、超市、娱乐和医疗消费查找商户。需要允许定位并启用高德地图，匹配到 500 米内的商户后才会随账单保存地点。"
                         )
+                    }
+                    Message(text: "后台处理结果可在「设置 → 通知」中选择提醒方式。导入「记录位置」后，请先在系统「快捷指令」中运行一次，按提示允许定位。", symbol: "bell")
+                    if locations.attach && !locations.authorized && !locations.demo {
+                        LocationPermissionRow()
                     }
                 }
             case .records:
@@ -179,9 +208,9 @@ private struct SettingsBar: UIViewControllerRepresentable {
     }
 }
 
-private let settingsRowHeight: CGFloat = 52
+let settingsRowHeight: CGFloat = 52
 
-private struct SettingsGroup<Content: View>: View {
+struct SettingsGroup<Content: View>: View {
     @Environment(\.ledgerPalette) private var palette
     var dividerInset: CGFloat = 36
     @ViewBuilder var content: Content
@@ -200,7 +229,7 @@ private struct SettingsGroup<Content: View>: View {
     }
 }
 
-private struct SettingsIcon: View {
+struct SettingsIcon: View {
     @Environment(\.ledgerPalette) private var palette
     let symbol: String
     var destructive = false
@@ -261,33 +290,53 @@ private struct ThemePicker: View {
     }
 }
 
-private struct SettingsToggle: View {
+struct SettingsToggle: View {
     @Environment(\.ledgerPalette) private var palette
     let title: String
     let symbol: String
     @Binding var isOn: Bool
     let explanation: String
-    var requesting = false
-    var notificationsUnavailable = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            SettingsIcon(symbol: symbol).padding(.trailing, 12)
-            Text(title).accessibilityHidden(true)
-            SettingsInfo(
-                label: title + "说明", explanation: explanation, notificationsUnavailable: notificationsUnavailable)
-            Spacer(minLength: 0)
+        SettingsInfoRow(title: title, symbol: symbol, explanation: explanation, accessoryIncludesTitle: true) {
             Toggle(title, isOn: $isOn).tint(palette.button).labelsHidden().accessibilityLabel(title)
-                .disabled(requesting).layoutPriority(1)
-        }.frame(minHeight: settingsRowHeight)
+        }
+    }
+}
+
+struct SettingsInfoRow<Accessory: View>: View {
+    @Environment(\.dynamicTypeSize) private var type
+    let title: String
+    let symbol: String
+    let explanation: String
+    var accessoryIncludesTitle = false
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        let layout =
+            type.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 0))
+        layout {
+            HStack(spacing: 12) {
+                SettingsIcon(symbol: symbol)
+                Text(title).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(accessoryIncludesTitle)
+            }.layoutPriority(1)
+            HStack(spacing: 0) {
+                SettingsInfo(label: title + "说明", explanation: explanation)
+                Spacer(minLength: 0)
+                accessory
+            }
+        }.padding(.vertical, type.isAccessibilitySize ? 12 : 0).frame(minHeight: settingsRowHeight)
     }
 }
 
 private struct SettingsInfo: View {
-    @Environment(\.ledgerPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.verticalSizeClass) private var height
     let label: String
     let explanation: String
-    var notificationsUnavailable = false
     @State private var showInfo = false
     @ScaledMetric(relativeTo: .subheadline) private var width: CGFloat = 238
 
@@ -295,28 +344,24 @@ private struct SettingsInfo: View {
         Button {
             showInfo = true
         } label: {
-            Image(systemName: notificationsUnavailable ? "info.circle.fill" : "info.circle")
-                .foregroundStyle(notificationsUnavailable ? Ink.caution : Ink.sub)
+            Image(systemName: "info.circle")
+                .foregroundStyle(Ink.sub)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(Press()).accessibilityLabel(label)
-        .accessibilityValue(notificationsUnavailable ? "通知未开启" : "")
         .popover(isPresented: $showInfo, attachmentAnchor: .rect(.bounds)) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(explanation)
-                if notificationsUnavailable {
-                    Text("暂时无法发送通知。请在账本查看已记账和待确认的记录。")
-                        .foregroundStyle(Ink.caution)
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                        Link("前往通知设置", destination: url)
-                            .tint(palette.accent).frame(minHeight: 44)
-                    }
+            let text = Text(explanation)
+                .font(.subheadline).foregroundStyle(Ink.main).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if type.isAccessibilitySize || height == .compact {
+                    ScrollView { text }.frame(idealHeight: 290)
+                } else {
+                    text
                 }
             }
-            .font(.subheadline).foregroundStyle(Ink.main).lineSpacing(3)
-            .frame(width: min(width, 262), alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true).padding(16)
+            .frame(width: min(width, 262), alignment: .leading).padding(16)
             .presentationCompactAdaptation(.popover)
         }
     }
@@ -349,37 +394,7 @@ private struct AppearanceToggle: View {
     }
 }
 
-private struct AutomaticRecordingToggle: View {
-    @Environment(AppState.self) private var state
-    @Environment(\.scenePhase) private var phase
-    @State private var requesting = false
-
-    var body: some View {
-        SettingsToggle(
-            title: "自动记账", symbol: "bolt", isOn: Binding(get: { state.autoRecord }, set: setEnabled),
-            explanation: "快捷指令在后台记账并发送通知。没写时间就用当前时间，相差满 3 天时请核对。过零点后打开迹账，会自动确认已核实的单笔消费。疑似重复、付款异常或信息不全的账单仍需手动确认。",
-            requesting: requesting,
-            notificationsUnavailable: state.autoRecord && state.notificationUnavailable && !requesting
-        )
-        .task(id: phase) {
-            guard phase == .active, state.autoRecord, !requesting else { return }
-            state.notificationUnavailable = !(await ReceiptNotifications.available())
-        }
-    }
-
-    private func setEnabled(_ enabled: Bool) {
-        state.autoRecord = enabled
-        guard enabled else { return }
-        requesting = true
-        Task {
-            _ = try? await ReceiptNotifications.authorize()
-            state.notificationUnavailable = !(await ReceiptNotifications.available())
-            requesting = false
-        }
-    }
-}
-
-private struct NavigationRow: View {
+struct NavigationRow: View {
     let title: String
     let symbol: String
     var detail = ""
@@ -415,9 +430,20 @@ enum BundledShortcut: String {
     var title: String { self == .receipt ? "截屏记账" : "记录位置" }
 }
 
-private struct ShortcutRow: View {
+struct SettingsActionLabel: View {
     @Environment(\.ledgerPalette) private var palette
-    @Environment(AppState.self) private var state
+    let title: String
+
+    var body: some View {
+        Text(title).font(.subheadline.weight(.semibold))
+            .foregroundStyle(palette.accent)
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .background(palette.chip, in: Capsule())
+            .frame(minWidth: 60, minHeight: 48)
+    }
+}
+
+private struct ShortcutRow: View {
     let kind: BundledShortcut
     @State private var preview: URL?
     @State private var missing = false
@@ -433,18 +459,10 @@ private struct ShortcutRow: View {
                     return
                 }
                 Task {
-                    // A location automation may be the only shortcut in use. Ask while the app is active.
-                    if kind == .location, !state.isolated {
-                        _ = try? await ReceiptNotifications.authorize()
-                    }
                     if !(await UIApplication.shared.open(url)) { preview = url }
                 }
             } label: {
-                Text("导入").font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 16).padding(.vertical, 6)
-                    .background(palette.chip, in: Capsule())
-                    .frame(minWidth: 60, minHeight: 48)
+                SettingsActionLabel(title: "导入")
             }
             .buttonStyle(Press()).layoutPriority(1)
             .accessibilityLabel(kind == .receipt ? "一键导入截屏记账" : "导入记录位置")
@@ -460,6 +478,12 @@ private struct ShortcutRow: View {
 
 extension Secret {
     fileprivate var title: String { self == .deepSeek ? "DeepSeek" : "高德地图" }
+    fileprivate var disclosure: String {
+        switch self {
+        case .deepSeek: "启用后，模型识别会发送账单文字、当前时间和提示词，不上传图片。"
+        case .amap: "启用后，附近查询会发送坐标，查找商户时还会发送商户搜索词。"
+        }
+    }
     fileprivate var keyAddress: String {
         switch self {
         case .deepSeek: "platform.deepseek.com/api_keys"
@@ -507,6 +531,8 @@ private struct ServicePanel: View {
                     actions
                 }
             }
+            Text(kind.disclosure).font(.footnote).foregroundStyle(Ink.sub)
+                .lineSpacing(2).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
             layout {
                 SecureField(configured ? "输入新密钥" : "输入 API Key", text: $input)
                     .accessibilityLabel(kind.title + " 密钥")

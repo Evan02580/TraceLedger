@@ -27,8 +27,54 @@ enum ReceiptRoute: Hashable, Sendable {
     }
 }
 
+enum NotificationKind: String, CaseIterable, Sendable {
+    case bill, review, visit
+
+    init?(identifier: String) {
+        if let receipt = ReceiptRoute(notificationID: identifier) {
+            switch receipt {
+            case .bill: self = .bill
+            case .review: self = .review
+            }
+        } else {
+            let prefix = ReceiptNotifications.visitPrefix
+            guard identifier.hasPrefix(prefix), UUID(uuidString: String(identifier.dropFirst(prefix.count))) != nil
+            else { return nil }
+            self = .visit
+        }
+    }
+
+    fileprivate var key: String { "notifications." + rawValue }
+}
+
+struct NotificationPreferences: Equatable, Sendable {
+    private var disabled: Set<NotificationKind> = []
+
+    init(storage: UserDefaults?) {
+        for kind in NotificationKind.allCases where storage?.object(forKey: kind.key) as? Bool == false {
+            disabled.insert(kind)
+        }
+    }
+
+    subscript(kind: NotificationKind) -> Bool {
+        get { !disabled.contains(kind) }
+        set {
+            if newValue { disabled.remove(kind) } else { disabled.insert(kind) }
+        }
+    }
+
+    func store(_ kind: NotificationKind, in storage: UserDefaults?) {
+        storage?.set(self[kind], forKey: kind.key)
+    }
+
+    func allows(_ identifier: String) -> Bool {
+        guard let kind = NotificationKind(identifier: identifier) else { return false }
+        return self[kind]
+    }
+}
+
 enum ReceiptNotifications {
-    private static let visitPrefix = "visit."
+    fileprivate static let visitPrefix = "visit."
 
     private enum Failure: LocalizedError {
         case unavailable
@@ -54,37 +100,45 @@ enum ReceiptNotifications {
     }
 
     /// Called only for foreground actions. Background shortcuts never prompt for access.
-    static func authorize() async throws -> Bool {
+    @MainActor static func authorize() async throws {
         let center = UNUserNotificationCenter.current()
         let status = await center.notificationSettings().authorizationStatus
-        guard status == .notDetermined else { return authorized(status) }
-        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
-        guard active else { return false }
-        return try await center.requestAuthorization(options: [.alert, .sound])
+        guard status == .notDetermined, UIApplication.shared.applicationState == .active else { return }
+        _ = try await center.requestAuthorization(options: [.alert, .sound])
     }
 
-    static func available() async -> Bool {
-        let settings = await UNUserNotificationCenter.current().notificationSettings()
+    static func available(_ settings: UNNotificationSettings) -> Bool {
         return authorized(settings.authorizationStatus)
             && (settings.alertSetting == .enabled || settings.notificationCenterSetting == .enabled
                 || settings.lockScreenSetting == .enabled)
     }
 
-    static func post(_ requests: [UNNotificationRequest]) async throws {
-        guard await available() else { throw Failure.unavailable }
+    @MainActor static func post(_ requests: [UNNotificationRequest], allows: (String) -> Bool) async throws {
         let center = UNUserNotificationCenter.current()
-        for request in requests {
+        guard available(await center.notificationSettings()) else { throw Failure.unavailable }
+        for request in requests where allows(request.identifier) {
             do {
                 try await center.add(request)
             } catch {
                 // Some sessions accept immediate notifications but reject scheduling. Retry only
                 // the companion banner with its original identifier, never the ledger operation.
                 guard let delay = request.trigger as? UNTimeIntervalNotificationTrigger else { throw error }
-                try? await Task.sleep(for: .seconds(delay.timeInterval))
+                try await Task.sleep(for: .seconds(delay.timeInterval))
+                guard allows(request.identifier) else { continue }
                 try await center.add(
                     UNNotificationRequest(identifier: request.identifier, content: request.content, trigger: nil))
             }
+            // A switch may have changed while the notification was being scheduled.
+            if !allows(request.identifier) { clear([request.identifier]) }
         }
+    }
+
+    static func clear(kind: NotificationKind) async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests().map(\.identifier)
+        let delivered = await center.deliveredNotifications().map(\.request.identifier)
+        let ids = (pending + delivered).filter { NotificationKind(identifier: $0) == kind }
+        if !ids.isEmpty { clear(ids) }
     }
 
     static func clear(_ route: ReceiptRoute) {
@@ -137,13 +191,6 @@ enum ReceiptNotifications {
         return UNNotificationRequest(identifier: visitPrefix + id.uuidString, content: content, trigger: trigger)
     }
 
-    static func shouldPresent(_ identifier: String) -> Bool {
-        if identifier.hasPrefix(visitPrefix) {
-            return UUID(uuidString: String(identifier.dropFirst(visitPrefix.count))) != nil
-        }
-        return ReceiptRoute(notificationID: identifier) != nil
-    }
-
     private static func reviewMessage(_ reason: String) -> String {
         // Never interpolate OCR, service errors or an unconfirmed draft into a lock-screen notification.
         if reason.contains("重复") || reason.contains("相同") { return "可能重复记账，请核对后再保存。" }
@@ -167,7 +214,8 @@ enum ReceiptNotifications {
         func userNotificationCenter(
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification
         ) async -> UNNotificationPresentationOptions {
-            guard shouldPresent(notification.request.identifier) else { return [] }
+            let id = notification.request.identifier
+            guard await AppState.shared.notificationPreferences.allows(id) else { return [] }
             return [.banner, .list, .sound]
         }
 

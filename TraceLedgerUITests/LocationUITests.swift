@@ -25,6 +25,13 @@ final class LocationUITests: XCTestCase {
     }
 
     private func respond(to prompt: String) {
+        let locate = app.buttons["currentPlace"].firstMatch
+        XCTAssertTrue(locate.waitForExistence(timeout: 6))
+        XCTAssertFalse(springboard.alerts.firstMatch.exists)
+        locate.tap()
+        let primer = app.alerts["使用当前位置选点？"].firstMatch
+        XCTAssertTrue(primer.waitForExistence(timeout: 5))
+        primer.buttons["继续"].tap()
         let button = springboard.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", prompt)).firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 8))
         button.tap()
@@ -32,10 +39,10 @@ final class LocationUITests: XCTestCase {
 
     func testManualLocationAndResidentPlace() {
         app.buttons["设置"].firstMatch.tap()
-        let residents = app.buttons["常驻点配置"].firstMatch
+        let residents = app.buttons["常驻地点"].firstMatch
         XCTAssertTrue(residents.waitForExistence(timeout: 5))
         residents.tap()
-        let heading = app.navigationBars["常驻点配置"].firstMatch
+        let heading = app.navigationBars["常驻地点"].firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["自动记录位置"].exists)
         XCTAssertFalse(app.staticTexts["记录间隔"].exists)
@@ -76,8 +83,8 @@ final class LocationUITests: XCTestCase {
 
     func testCompactShortcutImports() {
         app.buttons["设置"].firstMatch.tap()
-        app.buttons["快捷指令配置"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["快捷指令配置"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["快捷指令"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["快捷指令"].firstMatch.waitForExistence(timeout: 5))
         let receipt = app.buttons["一键导入截屏记账"].firstMatch
         let location = app.buttons["导入记录位置"].firstMatch
         for button in [receipt, location] {

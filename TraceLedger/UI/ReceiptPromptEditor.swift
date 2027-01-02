@@ -63,7 +63,7 @@ struct ReceiptPromptEditor: View {
                 }.screenMargins()
             }
             .scrollDismissesKeyboard(.interactively)
-            .sheetStyle().navigationTitle("自定义提示词")
+            .sheetStyle().navigationTitle("识别提示词")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }

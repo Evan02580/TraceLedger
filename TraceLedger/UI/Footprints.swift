@@ -112,7 +112,7 @@ private struct VisitDayRows: View {
         if items.isEmpty {
             Empty(
                 symbol: "mappin.and.ellipse", title: "当天还没有足迹",
-                text: "点「记录位置」在地图上选点，或从「设置 → 快捷指令配置」导入记录位置指令。")
+                text: "点「记录位置」在地图上选点，或从「设置 → 快捷指令」导入记录位置指令。")
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(items) { visit in

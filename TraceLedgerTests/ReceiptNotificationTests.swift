@@ -4,6 +4,7 @@ import XCTest
 @testable import TraceLedger
 
 final class ReceiptNotificationTests: XCTestCase {
+    private let preferences = NotificationPreferences(storage: nil)
     private let sample = Draft(
         product: "小巷咖啡", category: .food, amount: "29.90", note: "个人备注",
         place: Place(name: "私密地址", observedAt: .now), refund: "2.10")
@@ -31,7 +32,7 @@ final class ReceiptNotificationTests: XCTestCase {
         XCTAssertEqual(requests.count, 1)
         let request = try XCTUnwrap(requests.first)
         XCTAssertEqual(ReceiptRoute(notificationID: request.identifier), .bill(bill.id))
-        XCTAssertTrue(ReceiptNotifications.shouldPresent(request.identifier))
+        XCTAssertTrue(preferences.allows(request.identifier))
         XCTAssertNil(request.trigger)
         XCTAssertEqual(request.content.title, "已自动记账")
         XCTAssertEqual(request.content.body, sample.time.label("HH:mm") + " · 餐饮 · ¥27.80 · 小巷咖啡")
@@ -81,7 +82,7 @@ final class ReceiptNotificationTests: XCTestCase {
         XCTAssertEqual(second.content.body, time.label("HH:mm") + " · 咖啡店北门")
         XCTAssertEqual(second.identifier, "visit." + visit.id.uuidString)
         XCTAssertTrue(second.content.userInfo.isEmpty && second.content.attachments.isEmpty)
-        XCTAssertTrue(ReceiptNotifications.shouldPresent(second.identifier))
+        XCTAssertTrue(preferences.allows(second.identifier))
         XCTAssertNil(ReceiptRoute(notificationID: second.identifier))
     }
 
@@ -90,8 +91,8 @@ final class ReceiptNotificationTests: XCTestCase {
         let request = ReceiptNotifications.visitRequest(id: UUID(), place: place)
         XCTAssertNil(request.trigger)
         XCTAssertEqual(request.content.body, place.observedAt.label("HH:mm") + " · 已记录坐标")
-        XCTAssertTrue(ReceiptNotifications.shouldPresent(request.identifier))
-        XCTAssertFalse(ReceiptNotifications.shouldPresent("visit.invalid"))
+        XCTAssertTrue(preferences.allows(request.identifier))
+        XCTAssertFalse(preferences.allows("visit.invalid"))
         XCTAssertNil(ReceiptRoute(notificationID: request.identifier))
     }
 

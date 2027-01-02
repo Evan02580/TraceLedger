@@ -82,6 +82,10 @@ struct JournalHome: View {
         .sheet(item: $app.modal, onDismiss: { state.resumeNotifications() }) { modal in
             Group {
                 switch modal.screen {
+                case .tutorial:
+                    TutorialView(firstLaunch: state.needsTutorial, finish: state.finishTutorial)
+                case .information(let document):
+                    AboutDocumentView(document: document)
                 case .manual:
                     NavigationStack {
                         ExpenseForm(
@@ -136,6 +140,7 @@ struct JournalHome: View {
         .onChange(of: phase, initial: true) { _, new in
             if new == .active {
                 state.dayChanged()
+                state.presentTutorialIfNeeded()
             }
             #if DEBUG && targetEnvironment(simulator) && VERIFY_RECEIPT_NOTIFICATIONS
             // Exercise background shortcuts only after the demo has left the foreground.

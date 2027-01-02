@@ -79,6 +79,7 @@ struct PlacePicker: View {
     @State private var results: [ResultPlace] = []
     @State private var searchMessage: String?
     @State private var locating = false
+    @State private var explainLocation = false
     @State private var locationError: String?
     @State private var locationTask: Task<Void, Never>?
     @State private var started = false
@@ -172,9 +173,15 @@ struct PlacePicker: View {
                 started = true
                 if let point = selection?.device {
                     camera = .region(region(point))
-                } else {
+                } else if locations.status != .notDetermined || locations.demo {
                     locate()
                 }
+            }
+            .alert("使用当前位置选点？", isPresented: $explainLocation) {
+                Button("继续") { locate(requestAccessIfNeeded: true) }
+                Button("手动选点", role: .cancel) {}
+            } message: {
+                Text("用本次定位把地图移到你所在的位置，不持续跟踪。你也可以搜索地点或拖动地图。")
             }
             .onDisappear { locationTask?.cancel() }
             .task(id: calibrationFix?.timestamp) {
@@ -241,6 +248,7 @@ struct PlacePicker: View {
             }
             .mapStyle(.standard(elevation: .flat))
             .mapControls { MapScaleView() }
+            .accessibilityIdentifier("placeMap")
             .onMapCameraChange(frequency: .continuous) { update in
                 guard focus == nil, camera.positionedByUser else { return }
                 movePin(to: update.camera.centerCoordinate, recenter: false)
@@ -262,10 +270,14 @@ struct PlacePicker: View {
                 if !isResident || !picked.valid { centerPin }
             }
             .overlay(alignment: .bottomTrailing) {
-                IconButton("回到当前位置", "location.fill", backed: true) { locate() }
-                    .accessibilityIdentifier("currentPlace").padding(14)
+                IconButton("回到当前位置", "location.fill", backed: true) {
+                    if locations.status == .notDetermined && !locations.demo {
+                        explainLocation = true
+                    } else {
+                        locate()
+                    }
+                }.accessibilityIdentifier("currentPlace").padding(14)
             }
-            .accessibilityIdentifier("placeMap")
         }
     }
 
@@ -504,7 +516,7 @@ struct PlacePicker: View {
         selection?.amap = nil
     }
 
-    private func locate() {
+    private func locate(requestAccessIfNeeded: Bool = false) {
         focus = nil
         automaticFix = nil
         calibrationFix = nil
@@ -513,7 +525,7 @@ struct PlacePicker: View {
         locating = true
         locationTask = Task { @MainActor in
             do {
-                let fix = try await locations.current()
+                let fix = try await locations.current(requestAccessIfNeeded: requestAccessIfNeeded)
                 try Task.checkCancellation()
                 let typed = isResident || preserveName || selection?.device == nil ? picked.name : ""
                 let place = Place(fix: fix, at: selectionTime, name: typed)

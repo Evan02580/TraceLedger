@@ -32,7 +32,7 @@ final class PlacePickerTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(add.frame.height, 44)
         XCTAssertGreaterThan(add.frame.midX, app.frame.midX)
         XCTAssertLessThan(add.frame.midY, app.staticTexts["位置记录"].firstMatch.frame.minY)
-        XCTAssertFalse(app.buttons["常驻点配置"].exists)
+        XCTAssertFalse(app.buttons["常驻地点"].exists)
         screenshot("足迹首页")
         add.tap()
         waitForPicker()
@@ -112,7 +112,7 @@ final class PlacePickerTests: XCTestCase {
     func testResidentPlaceEditorAndList() {
         app.launchArguments.append("-settings")
         app.launch()
-        tap("常驻点配置")
+        tap("常驻地点")
         tap("添加常驻点")
         let coordinate = app.staticTexts["pickedCoordinate"].firstMatch
         let save = app.buttons["confirmPlace"].firstMatch

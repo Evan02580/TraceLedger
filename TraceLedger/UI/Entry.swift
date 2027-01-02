@@ -36,6 +36,7 @@ struct ExpenseForm: View {
     @State private var draft: Draft
     @State private var failure: String?
     @State private var locationError: String?
+    @State private var offerLocationAccess = false
     @State private var locating = false
     @State private var locationTask: Task<Void, Never>?
     @State private var confirmDiscard = false
@@ -270,8 +271,13 @@ struct ExpenseForm: View {
                 receiptText = source.promptSource == .text ? value : ""
                 amount = draft.amountForEditing
                 locationError = nil
+                offerLocationAccess = false
                 if !keepPlace && draft.shouldAttachLocation(enabled: locations.attach) {
-                    locate()
+                    if !state.isolated, locations.status == .notDetermined, Secret.amap.read() != nil {
+                        offerLocationAccess = true
+                    } else {
+                        locate()
+                    }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -382,6 +388,15 @@ struct ExpenseForm: View {
                 }.frame(minHeight: 44)
             }
             if let locationError { Message(text: locationError, warning: true) }
+            if offerLocationAccess, !locating, placeName.trimmed.isEmpty,
+                draft.shouldAttachLocation(enabled: locations.attach)
+            {
+                Message(text: "仅用本次位置查找附近商户，会向高德地图发送坐标和商户搜索词。也可以直接保存账单。")
+                Button("允许定位并查找商户") {
+                    offerLocationAccess = false
+                    locate(requestAccessIfNeeded: true)
+                }.frame(minHeight: 44)
+            }
             if let place = draft.place, place.device != nil {
                 Message(
                     text: (place.candidate ? "候选商户，保存前请核对。" : "") + "定位于 " + place.observedAt.label("M月d日 HH:mm"),
@@ -390,7 +405,7 @@ struct ExpenseForm: View {
         }.padding(.horizontal, 14).padding(.vertical, 6).panel(0)
     }
 
-    private func locate() {
+    private func locate(requestAccessIfNeeded: Bool = false) {
         focus = nil
         locationTask?.cancel()
         locating = true
@@ -400,7 +415,7 @@ struct ExpenseForm: View {
         locationTask = Task {
             defer { if !Task.isCancelled { locating = false } }
             do {
-                var place = try await locations.capture(bill: seed)
+                var place = try await locations.capture(bill: seed, requestAccessIfNeeded: requestAccessIfNeeded)
                 try Task.checkCancellation()
                 guard seed.product == draft.product, seed.category == draft.category, seed.time == draft.time,
                     initialName == placeName

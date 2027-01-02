@@ -8,8 +8,8 @@ final class ReceiptPromptUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "-settings", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        app.buttons["外部服务配置"].firstMatch.tap()
-        let row = app.buttons["自定义提示词"].firstMatch
+        app.buttons["识别服务"].firstMatch.tap()
+        let row = app.buttons["识别提示词"].firstMatch
         let image = app.segmentedControls.buttons["图片记账"].firstMatch
         let text = app.segmentedControls.buttons["文字记账"].firstMatch
         let editor = app.textViews["receiptPrompt"].firstMatch
@@ -27,7 +27,7 @@ final class ReceiptPromptUITests: XCTestCase {
         XCTAssertFalse(originalImage.isEmpty)
         XCTAssertFalse(reset.exists)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screenshot.name = "自定义提示词"
+        screenshot.name = "识别提示词"
         screenshot.lifetime = .keepAlways
         add(screenshot)
         editor.tap()

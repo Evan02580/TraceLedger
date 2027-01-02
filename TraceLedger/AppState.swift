@@ -19,20 +19,24 @@ enum SectionTab: String, CaseIterable {
     }
 }
 
-enum SettingsPage: String, CaseIterable {
-    case services = "外部服务配置"
-    case residents = "常驻点配置"
+enum SettingsPage: String {
+    case notifications = "通知"
     case appearance = "外观"
-    case shortcuts = "快捷指令配置"
-    case records = "数据与记录"
+    case shortcuts = "快捷指令"
+    case residents = "常驻地点"
+    case services = "识别服务"
+    case records = "数据管理"
+    case about = "关于与隐私"
 
     var symbol: String {
         switch self {
+        case .notifications: "bell"
         case .services: "slider.horizontal.3"
         case .residents: "mappin.and.ellipse"
         case .appearance: "paintpalette"
         case .shortcuts: "square.stack.3d.up"
         case .records: "tray.full"
+        case .about: "info.circle"
         }
     }
 }
@@ -49,6 +53,8 @@ enum ReceiptInput {
 }
 
 enum Screen {
+    case tutorial
+    case information(AboutDocument)
     case capture(ReceiptInput)
     case manual
     case edit(Bill)
@@ -63,6 +69,21 @@ enum Screen {
 struct Modal: Identifiable {
     let id = UUID()
     let screen: Screen
+}
+
+enum TutorialProgress {
+    private static let key = "tutorialCompleted"
+
+    static func shouldPresent(in storage: UserDefaults, existingLedger: Bool) -> Bool {
+        if let finished = storage.object(forKey: key) as? Bool { return !finished }
+        // A background launch or interruption must not turn a new installation into an upgrade.
+        storage.set(existingLedger, forKey: key)
+        return !existingLedger
+    }
+
+    static func finish(in storage: UserDefaults) {
+        storage.set(true, forKey: key)
+    }
 }
 
 @MainActor @Observable
@@ -95,7 +116,9 @@ final class AppState {
     var autoRecord = false {
         didSet { preferences?.set(autoRecord, forKey: "autoRecord") }
     }
-    var notificationUnavailable = false
+    private(set) var notificationPreferences: NotificationPreferences
+    private(set) var notificationUnavailable = false
+    private(set) var needsTutorial = false
     private var queuedReviews: [UUID] = []
     private var pendingHomeAction: HomeAction?
     var masked = false {
@@ -135,6 +158,12 @@ final class AppState {
         #endif
         covers = CoverLibrary(
             url: preferences == nil ? nil : URL.applicationSupportDirectory.appending(path: "LedgerCover.plist"))
+        notificationPreferences = NotificationPreferences(storage: preferences)
+        // Check before opening SwiftData. A store with no tutorial flag belongs to an earlier release.
+        let existingLedger =
+            !memory
+            && FileManager.default.fileExists(
+                atPath: ModelConfiguration(cloudKitDatabase: .none).url.path)
         let container = try? Ledger.container(memory: memory)
         self.container = container
         self.appearance = LedgerAppearance(preferences: preferences)
@@ -143,8 +172,12 @@ final class AppState {
         self.masked = preferences?.bool(forKey: "hideAmounts") ?? false
         self.autoRecord = preferences?.bool(forKey: "autoRecord") ?? false
         if let container {
+            if let preferences {
+                needsTutorial = TutorialProgress.shouldPresent(in: preferences, existingLedger: existingLedger)
+            }
             self.locations = Locations(context: container.mainContext, demo: demo, storage: preferences)
             #if DEBUG
+            if memory, flags.contains("-showTutorial") { needsTutorial = true }
             if demo {
                 try? Samples.seed(in: container.mainContext)
                 if flags.contains("-map") { tab = .places }
@@ -198,6 +231,19 @@ final class AppState {
             }
             #endif
         }
+    }
+
+    func presentTutorialIfNeeded() {
+        guard needsTutorial, modal == nil, !busy else { return }
+        open(.tutorial)
+    }
+
+    func finishTutorial() {
+        if needsTutorial {
+            if let preferences { TutorialProgress.finish(in: preferences) }
+            needsTutorial = false
+        }
+        modal = nil
     }
 
     func dayChanged(now: Date = .now) {
@@ -264,9 +310,20 @@ final class AppState {
         await notify(ReceiptNotifications.requests(for: outcome, masked: masked))
     }
 
+    func setNotification(_ kind: NotificationKind, enabled: Bool) {
+        guard notificationPreferences[kind] != enabled else { return }
+        notificationPreferences[kind] = enabled
+        notificationPreferences.store(kind, in: preferences)
+        if !enabled && !isolated {
+            Task { await ReceiptNotifications.clear(kind: kind) }
+        }
+    }
+
     func notify(_ requests: [UNNotificationRequest]) async {
+        let enabled = requests.filter { notificationPreferences.allows($0.identifier) }
+        guard !enabled.isEmpty else { return }
         do {
-            try await ReceiptNotifications.post(requests)
+            try await ReceiptNotifications.post(enabled) { self.notificationPreferences.allows($0) }
             notificationUnavailable = false
         } catch {
             // A notification failure must never cause Shortcuts to retry an already committed payment.

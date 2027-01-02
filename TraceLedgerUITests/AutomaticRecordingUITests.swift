@@ -17,20 +17,32 @@ final class AutomaticRecordingUITests: XCTestCase {
     private func runShortcut(expected: String, flag: String? = nil) {
         continueAfterFailure = false
         app.launchArguments = [
-            "-demo", "-shortcuts", "-verifyBackgroundReceipt", "-AppleLanguages", "(zh-Hans)", "-AppleLocale",
+            "-demo", "-settings", "-verifyBackgroundReceipt", "-AppleLanguages", "(zh-Hans)", "-AppleLocale",
             "zh_CN",
         ]
         if let flag { app.launchArguments.append(flag) }
         app.launch()
-        let toggle = app.switches["自动记账"].firstMatch
+        XCTAssertTrue(app.buttons["通知"].firstMatch.waitForExistence(timeout: 6))
+        app.buttons["通知"].firstMatch.tap()
+        let request = app.buttons["允许通知"].firstMatch
+        if request.waitForExistence(timeout: 3) {
+            XCTAssertFalse(system.alerts.firstMatch.exists)
+            request.tap()
+            let allow = system.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "允许"])).firstMatch
+            XCTAssertTrue(allow.waitForExistence(timeout: 8))
+            allow.tap()
+        }
+        let allowed = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '已允许'")).firstMatch
+        XCTAssertTrue(allowed.waitForExistence(timeout: 5))
+        app.navigationBars["通知"].buttons.firstMatch.tap()
+        app.buttons["快捷指令"].firstMatch.tap()
+        let toggle = app.switches["快捷指令自动入账"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "0")
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        let allow = system.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "允许"])).firstMatch
-        if !toggle.isEnabled && allow.waitForExistence(timeout: 8) { allow.tap() }
+        XCTAssertFalse(system.alerts.firstMatch.exists)
         XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertEqual(toggle.value as? String, "1")
-        XCTAssertFalse(app.links["前往通知设置"].exists)
         attachScreen("自动记账设置")
         XCUIDevice.shared.press(.home)
         let notification = system.descendants(matching: .any).matching(
@@ -55,7 +67,7 @@ final class AutomaticRecordingUITests: XCTestCase {
 
     func testTapSuccessDoesNotOpenAnEditor() {
         runShortcut(expected: "已自动记账")
-        XCTAssertTrue(app.navigationBars["快捷指令配置"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["快捷指令"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["编辑账单"].exists)
         app.buttons["账本"].firstMatch.tap()
         let item = app.buttons.matching(NSPredicate(format: "label CONTAINS '山野面包房'")).firstMatch
@@ -67,7 +79,7 @@ final class AutomaticRecordingUITests: XCTestCase {
 
     func testTapLocationDoesNotOpenAnEditor() {
         runShortcut(expected: "已记录位置", flag: "-locationOnly")
-        XCTAssertTrue(app.navigationBars["快捷指令配置"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["快捷指令"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["位置详情"].exists)
         app.buttons["足迹"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["8 条记录"].waitForExistence(timeout: 5))
@@ -75,7 +87,7 @@ final class AutomaticRecordingUITests: XCTestCase {
 
     func testReceiptNotificationIsFollowedByItsLocation() {
         runShortcut(expected: "已自动记账", flag: "-receiptWithLocation")
-        XCTAssertTrue(app.navigationBars["快捷指令配置"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["快捷指令"].waitForExistence(timeout: 5))
         app.buttons["账本"].firstMatch.tap()
         let saved = app.buttons.matching(
             NSPredicate(format: "label CONTAINS '山野面包房' AND label CONTAINS '成都道店'"))

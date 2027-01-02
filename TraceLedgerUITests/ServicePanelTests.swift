@@ -9,10 +9,11 @@ final class ServicePanelTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
+        if app.buttons["跳过"].waitForExistence(timeout: 2) { app.buttons["跳过"].tap() }
         let settings = app.buttons["设置"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 6))
         settings.tap()
-        app.buttons["外部服务配置"].firstMatch.tap()
+        app.buttons["识别服务"].firstMatch.tap()
         let fields = app.secureTextFields
         XCTAssertTrue(fields["DeepSeek 密钥"].waitForExistence(timeout: 5))
         try XCTSkipUnless(app.staticTexts.matching(identifier: "未启用").count == 2)
@@ -33,11 +34,12 @@ final class ServicePanelTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         func openServices() {
             app.launch()
+            if app.buttons["跳过"].waitForExistence(timeout: 2) { app.buttons["跳过"].tap() }
             let settings = app.buttons["设置"].firstMatch
             XCTAssertTrue(settings.waitForExistence(timeout: 6))
             settings.tap()
-            app.buttons["外部服务配置"].firstMatch.tap()
-            XCTAssertTrue(app.navigationBars["外部服务配置"].waitForExistence(timeout: 5))
+            app.buttons["识别服务"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["识别服务"].waitForExistence(timeout: 5))
         }
         openServices()
         let names = ["DeepSeek", "高德地图"]
